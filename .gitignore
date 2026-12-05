@@ -1,6 +1,9 @@
 # Секреты
 .env
 
+# Загруженные файлы (фото, паспорта) — не в git
+storage/
+
 # Python
 __pycache__/
 *.py[cod]

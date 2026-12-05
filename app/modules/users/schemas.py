@@ -75,3 +75,51 @@ class PasswordChange(CamelModel):
     password: str
 
     check_password = field_validator("password")(check_password_rules)
+
+
+class UserListItem(CamelModel):
+    """Пользователь в списках панелей (как UserListItem в models.ts). Паспорт наружу не отдаём."""
+
+    id: uuid.UUID
+    name: str
+    first_name: str | None
+    last_name: str | None
+    email: str | None
+    phone: str | None
+    phone2: str | None
+    role: str
+    branch_id: uuid.UUID | None
+    branch_name: str | None
+    # группы и прогресс появятся на этапе 4
+    group_id: uuid.UUID | None = None
+    group_name: str | None = None
+    progress: int = 0
+    xp: int
+    groups_count: int = 0
+    students_count: int = 0
+    last_active_at: datetime
+    created_at: datetime
+    is_blocked: bool
+    roles: list[str]
+    denied_sections: list[str]
+
+
+def to_list_item(user: User) -> UserListItem:
+    return UserListItem(
+        id=user.id,
+        name=user.name,
+        first_name=user.first_name,
+        last_name=user.last_name,
+        email=user.email,
+        phone=user.phone,
+        phone2=user.phone2,
+        role=user.role,
+        branch_id=user.branch_id,
+        branch_name=user.branch.name if user.branch else None,
+        xp=user.xp,
+        last_active_at=user.last_active_at or user.created_at,
+        created_at=user.created_at,
+        is_blocked=user.is_blocked,
+        roles=user.all_roles,
+        denied_sections=user.denied_sections or [],
+    )

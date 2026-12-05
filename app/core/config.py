@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     s3_access_key: str = "donish"
     s3_secret_key: str = "donish_dev_password"
     s3_bucket: str = "donish"
+    # пока нет S3 (этап 7) — файлы лежат в этой папке на диске
+    storage_dir: str = "storage"
 
     # строка «адрес1,адрес2» → список
     cors_origins: str = "http://localhost:5173"

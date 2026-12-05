@@ -5,11 +5,14 @@
 """
 
 import os
+import tempfile
 
 # ВАЖНО: до импорта app — настройки читаются при импорте
 os.environ["APP_ENV"] = "test"
 os.environ["POSTGRES_DB"] = "donish_test"
 os.environ["REDIS_URL"] = "redis://localhost:6379/15"
+# файлы тестов — во временную папку
+os.environ["STORAGE_DIR"] = tempfile.mkdtemp(prefix="donish_test_")
 
 import asyncpg  # noqa: E402
 import pytest  # noqa: E402
@@ -97,7 +100,7 @@ def fresh_cookies(client):
 
 async def make_branch(name: str = "Душанбе") -> Branch:
     async with SessionLocal() as db:
-        branch = Branch(name=name, city=name, address="", phone="", status="active")
+        branch = Branch(name=name, address="", phone="", status="active")
         db.add(branch)
         await db.commit()
         await db.refresh(branch)

@@ -8,13 +8,16 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
+from app.core import storage
 from app.core.config import settings
 from app.core.database import engine
 from app.core.errors import register_error_handlers
 from app.core.health import router as health_router
 from app.core.redis import redis
 from app.modules.auth.router import router as auth_router
+from app.modules.branches.router import router as branches_router
 from app.modules.users.router import router as users_router
 
 
@@ -26,7 +29,7 @@ async def lifespan(_: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title=settings.app_name, version="0.2.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.3.0", lifespan=lifespan)
 
 # CORS: фронтенд с этих адресов может обращаться к API (с cookie)
 app.add_middleware(
@@ -46,4 +49,9 @@ app.include_router(health_router)
 api = APIRouter(prefix="/api/v1")
 api.include_router(auth_router)
 api.include_router(users_router)
+api.include_router(branches_router)
 app.include_router(api)
+
+# открытые файлы (фото филиала). Паспорта лежат в private/ и сюда не попадают
+(storage.root() / "public").mkdir(parents=True, exist_ok=True)
+app.mount(storage.PUBLIC_URL, StaticFiles(directory=storage.root() / "public"), name="files")

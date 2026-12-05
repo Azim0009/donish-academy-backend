@@ -5,8 +5,9 @@ user_roles — дополнительные роли (мульти-роль: «�
 """
 
 import uuid
+from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, IdMixin, TimestampMixin
@@ -32,7 +33,14 @@ class User(IdMixin, TimestampMixin, Base):
     # сотрудник входит по почте/логину, ученик — по телефону
     email: Mapped[str | None] = mapped_column(String(120), unique=True, index=True)
     phone: Mapped[str | None] = mapped_column(String(20), index=True)
+    phone2: Mapped[str | None] = mapped_column(String(20))
     name: Mapped[str] = mapped_column(String(120))
+    first_name: Mapped[str | None] = mapped_column(String(60))
+    last_name: Mapped[str | None] = mapped_column(String(60))
+    # где лежат фото паспорта (не ссылка: наружу паспорт не отдаём)
+    passport_front: Mapped[str | None] = mapped_column(String(255))
+    passport_back: Mapped[str | None] = mapped_column(String(255))
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     password_hash: Mapped[str] = mapped_column(String(100))
     role: Mapped[str] = mapped_column(String(20), index=True)
     # у SuperAdmin и партнёра филиала нет

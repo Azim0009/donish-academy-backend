@@ -4,6 +4,7 @@ import logging
 import re
 import secrets
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -62,6 +63,9 @@ async def login(db: AsyncSession, data: LoginIn) -> tuple[User, str, str]:
     if user.is_blocked:
         raise ApiError(403, "ACCOUNT_BLOCKED", "Аккаунт заблокирован. Обратитесь к администратору")
     await sessions.clear_fails(raw)
+    # «был в сети» — для списков сотрудников
+    user.last_active_at = datetime.now(UTC)
+    await db.commit()
     access, refresh = issue_tokens(user)
     return user, access, refresh
 

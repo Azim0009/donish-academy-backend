@@ -41,7 +41,11 @@ async def main() -> None:
         ).scalar_one_or_none()
         if branch is None:
             branch = Branch(
-                name="Душанбе", city="Душанбе", address="", phone="", status="active"
+                name="Душанбе",
+                address="г. Душанбе",
+                phone="+992 900 00 00 00",
+                email="dushanbe@donish.tj",
+                status="active",
             )
             db.add(branch)
             await db.flush()
