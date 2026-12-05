@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.deps import ensure_branch
 from app.core.responses import ApiError
 from app.core.security import hash_password
+from app.modules.audit import service as audit
 from app.modules.auth import sessions
 from app.modules.users import repository as users_repo
 from app.modules.users.models import ROLES, User, UserRole
@@ -126,13 +127,19 @@ async def create_branch_user(db: AsyncSession, director: User, data: UserCreateI
         denied_sections=[],
     )
     db.add(user)
+    await db.flush()
+    who = "ученик" if data.role == "student" else "сотрудник"
+    audit.record(
+        db, director, "Create", "User", f"Добавлен {who}: {user.name} ({data.role})",
+        branch=director.branch, entity_id=user.id,
+    )
     await db.commit()
     await db.refresh(user)
     return user
 
 
 # ---------- Изменение ----------
-async def update_person(db: AsyncSession, user: User, data: PersonUpdateIn) -> User:
+async def update_person(db: AsyncSession, actor: User, user: User, data: PersonUpdateIn) -> User:
     if data.name is not None:
         user.name = data.name
     if data.first_name is not None:
@@ -145,6 +152,11 @@ async def update_person(db: AsyncSession, user: User, data: PersonUpdateIn) -> U
         user.phone2 = data.phone2
     if data.password:
         user.password_hash = hash_password(data.password)
+    note = " и новый пароль" if data.password else ""
+    audit.record(
+        db, actor, "Update", "User", f"Изменены данные{note}: {user.name}",
+        branch=user.branch, entity_id=user.id,
+    )
     await db.commit()
     await db.refresh(user)
     if data.password:
@@ -153,7 +165,9 @@ async def update_person(db: AsyncSession, user: User, data: PersonUpdateIn) -> U
     return user
 
 
-async def set_access(db: AsyncSession, user: User, data: AccessIn, allowed: set[str]) -> User:
+async def set_access(
+    db: AsyncSession, actor: User, user: User, data: AccessIn, allowed: set[str]
+) -> User:
     """Дополнительные роли и выключенные разделы. Основную роль не меняем."""
     wanted = [r for r in dict.fromkeys(data.roles) if r != user.role]
     bad = [r for r in wanted if r not in allowed]
@@ -169,13 +183,23 @@ async def set_access(db: AsyncSession, user: User, data: AccessIn, allowed: set[
         if role not in current:
             user.extra_roles.append(UserRole(role=role))
     user.denied_sections = list(dict.fromkeys(data.denied_sections))
+    roles = ", ".join([user.role, *wanted])
+    audit.record(
+        db, actor, "AssignRole", "User", f"Доступ {user.name}: роли {roles}",
+        branch=user.branch, entity_id=user.id,
+    )
     await db.commit()
     await db.refresh(user)
     return user
 
 
-async def toggle_block(db: AsyncSession, user: User) -> User:
+async def toggle_block(db: AsyncSession, actor: User, user: User) -> User:
     user.is_blocked = not user.is_blocked
+    what = "Заблокирован" if user.is_blocked else "Разблокирован"
+    audit.record(
+        db, actor, "Block", "User", f"{what}: {user.name}",
+        branch=user.branch, entity_id=user.id,
+    )
     await db.commit()
     await db.refresh(user)
     if user.is_blocked:
@@ -184,7 +208,11 @@ async def toggle_block(db: AsyncSession, user: User) -> User:
     return user
 
 
-async def delete_user(db: AsyncSession, user: User) -> None:
+async def delete_user(db: AsyncSession, actor: User, user: User) -> None:
+    audit.record(
+        db, actor, "Delete", "User", f"Удалён пользователь: {user.name} ({user.role})",
+        branch=user.branch, entity_id=user.id,
+    )
     await db.delete(user)
     await db.commit()
     await sessions.end_all_sessions(user.id)

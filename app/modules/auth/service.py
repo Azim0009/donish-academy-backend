@@ -17,6 +17,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.modules.audit import service as audit
 from app.modules.auth import sessions
 from app.modules.auth.schemas import LoginIn, RegisterIn
 from app.modules.users import repository as users_repo
@@ -65,6 +66,11 @@ async def login(db: AsyncSession, data: LoginIn) -> tuple[User, str, str]:
     await sessions.clear_fails(raw)
     # «был в сети» — для списков сотрудников
     user.last_active_at = datetime.now(UTC)
+    # входы сотрудников — в журнал (входы учеников не пишем: их очень много)
+    if user.role != "student":
+        audit.record(
+            db, user, "Login", "User", "Вход в систему", branch=user.branch, entity_id=user.id
+        )
     await db.commit()
     access, refresh = issue_tokens(user)
     return user, access, refresh

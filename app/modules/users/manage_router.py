@@ -60,14 +60,14 @@ async def director_get(user_id: uuid.UUID, director: Director, db: DB):
 async def director_update(user_id: uuid.UUID, data: PersonUpdateIn, director: Director, db: DB):
     user = await m.get_for_director(db, director, user_id)
     m.director_can_manage(user)
-    return ok(to_list_item(await m.update_person(db, user, data)))
+    return ok(to_list_item(await m.update_person(db, director, user, data)))
 
 
 @director_router.patch("/{user_id}/access", response_model=Envelope[UserListItem])
 async def director_access(user_id: uuid.UUID, data: AccessIn, director: Director, db: DB):
     user = await m.get_for_director(db, director, user_id)
     m.director_can_manage(user)
-    user = await m.set_access(db, user, data, allowed=set(m.DIRECTOR_ASSIGNABLE))
+    user = await m.set_access(db, director, user, data, allowed=set(m.DIRECTOR_ASSIGNABLE))
     return ok(to_list_item(user))
 
 
@@ -75,14 +75,14 @@ async def director_access(user_id: uuid.UUID, data: AccessIn, director: Director
 async def director_block(user_id: uuid.UUID, director: Director, db: DB):
     user = await m.get_for_director(db, director, user_id)
     m.director_can_manage(user)
-    return ok(to_list_item(await m.toggle_block(db, user)))
+    return ok(to_list_item(await m.toggle_block(db, director, user)))
 
 
 @director_router.delete("/{user_id}", response_model=Envelope[None])
 async def director_delete(user_id: uuid.UUID, director: Director, db: DB):
     user = await m.get_for_director(db, director, user_id)
     m.director_can_manage(user)
-    await m.delete_user(db, user)
+    await m.delete_user(db, director, user)
     return ok(None)
 
 
@@ -103,16 +103,16 @@ async def super_list(
 
 
 @super_router.patch("/{user_id}", response_model=Envelope[UserListItem])
-async def super_update(user_id: uuid.UUID, data: PersonUpdateIn, _: SuperAdmin, db: DB):
+async def super_update(user_id: uuid.UUID, data: PersonUpdateIn, admin: SuperAdmin, db: DB):
     user = await m.get_user(db, user_id)
-    return ok(to_list_item(await m.update_person(db, user, data)))
+    return ok(to_list_item(await m.update_person(db, admin, user, data)))
 
 
 @super_router.patch("/{user_id}/access", response_model=Envelope[UserListItem])
 async def super_access(user_id: uuid.UUID, data: AccessIn, admin: SuperAdmin, db: DB):
     user = await m.get_user(db, user_id)
     m.not_self(admin, user)
-    user = await m.set_access(db, user, data, allowed=m.SUPER_ASSIGNABLE)
+    user = await m.set_access(db, admin, user, data, allowed=m.SUPER_ASSIGNABLE)
     return ok(to_list_item(user))
 
 
@@ -120,5 +120,5 @@ async def super_access(user_id: uuid.UUID, data: AccessIn, admin: SuperAdmin, db
 async def super_delete(user_id: uuid.UUID, admin: SuperAdmin, db: DB):
     user = await m.get_user(db, user_id)
     m.not_self(admin, user)
-    await m.delete_user(db, user)
+    await m.delete_user(db, admin, user)
     return ok(None)

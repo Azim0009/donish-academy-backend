@@ -6,6 +6,7 @@ from datetime import datetime
 from pydantic import EmailStr, Field, field_validator
 
 from app.core.responses import CamelModel
+from app.modules.audit.schemas import AuditLogOut
 from app.modules.users.schemas import (
     UserListItem,
     check_login,
@@ -63,9 +64,9 @@ class BranchOut(CamelModel):
 class BranchDetail(CamelModel):
     branch: BranchOut
     directors: list[UserListItem]
-    # рост учеников и журнал аудита — на следующих задачах
+    # рост учеников — на этапе 8 (статистика)
     growth: list[dict] = []
-    audit: list[dict] = []
+    audit: list[AuditLogOut] = []
 
 
 class DirectorIn(CamelModel):

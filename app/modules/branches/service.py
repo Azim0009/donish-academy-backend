@@ -9,7 +9,9 @@ from app.core import storage
 from app.core.config import settings
 from app.core.responses import ApiError
 from app.core.security import hash_password
+from app.modules.audit import service as audit
 from app.modules.branches.models import Branch
+from app.modules.audit.schemas import AuditLogOut
 from app.modules.branches.schemas import BranchDetail, BranchIn, BranchOut, DirectorIn
 from app.modules.users import repository as users_repo
 from app.modules.users.models import ROLES, User, UserRole
@@ -17,6 +19,14 @@ from app.modules.users.schemas import to_list_item
 
 # доп. роли, которые можно дать директору (не ученик и не SuperAdmin)
 EXTRA_ROLES_ALLOWED = set(ROLES) - {"super_admin", "student", "director"}
+
+
+STATUS_RU = {
+    "draft": "черновик",
+    "active": "активен",
+    "suspended": "приостановлен",
+    "archived": "в архиве",
+}
 
 
 def not_found() -> ApiError:
@@ -105,7 +115,12 @@ async def branch_detail(db: AsyncSession, branch_id: uuid.UUID) -> BranchDetail:
         )
     ).scalars()
     [out] = await _to_out(db, [branch])
-    return BranchDetail(branch=out, directors=[to_list_item(u) for u in directors])
+    logs = await audit.list_logs(db, branch_id=branch.id, limit=50)
+    return BranchDetail(
+        branch=out,
+        directors=[to_list_item(u) for u in directors],
+        audit=[AuditLogOut.model_validate(log) for log in logs],
+    )
 
 
 def _photo(new: str | None, old: str | None) -> str | None:
@@ -132,35 +147,56 @@ def _apply(branch: Branch, data: BranchIn) -> None:
     branch.photo_url = _photo(data.photo_url, branch.photo_url)
 
 
-async def create_branch(db: AsyncSession, data: BranchIn) -> BranchOut:
+async def create_branch(db: AsyncSession, actor: User, data: BranchIn) -> BranchOut:
     branch = Branch()
     _apply(branch, data)
     db.add(branch)
+    await db.flush()  # чтобы у филиала появился id для журнала
+    audit.record(
+        db, actor, "Create", "Branch", f"Создан филиал «{branch.name}»",
+        branch=branch, entity_id=branch.id,
+    )
     await db.commit()
     await db.refresh(branch)
     [out] = await _to_out(db, [branch])
     return out
 
 
-async def update_branch(db: AsyncSession, branch_id: uuid.UUID, data: BranchIn) -> BranchOut:
+async def update_branch(
+    db: AsyncSession, actor: User, branch_id: uuid.UUID, data: BranchIn
+) -> BranchOut:
     branch = await get_branch(db, branch_id)
     _apply(branch, data)
+    audit.record(
+        db, actor, "Update", "Branch", f"Изменены данные филиала «{branch.name}»",
+        branch=branch, entity_id=branch.id,
+    )
     await db.commit()
     await db.refresh(branch)
     [out] = await _to_out(db, [branch])
     return out
 
 
-async def change_status(db: AsyncSession, branch_id: uuid.UUID, status: str) -> BranchOut:
+async def change_status(
+    db: AsyncSession, actor: User, branch_id: uuid.UUID, status: str
+) -> BranchOut:
     branch = await get_branch(db, branch_id)
+    old = branch.status
     branch.status = status
+    audit.record(
+        db, actor, "ChangeStatus", "Branch",
+        f"Статус филиала «{branch.name}»: {STATUS_RU[old]} → {STATUS_RU[status]}",
+        branch=branch, entity_id=branch.id,
+    )
     await db.commit()
     await db.refresh(branch)
     [out] = await _to_out(db, [branch])
     return out
 
 
-async def assign_director(db: AsyncSession, branch_id: uuid.UUID, data: DirectorIn) -> User:
+async def assign_director(
+    db: AsyncSession, actor: User, branch_id: uuid.UUID, data: DirectorIn
+) -> User:
     branch = await get_branch(db, branch_id)
     email = f"{data.login}@{settings.staff_email_domain}"
     if await users_repo.get_by_email(db, email):
@@ -192,6 +228,11 @@ async def assign_director(db: AsyncSession, branch_id: uuid.UUID, data: Director
         ),
     )
     db.add(user)
+    await db.flush()
+    audit.record(
+        db, actor, "AssignRole", "User", f"Назначен директор филиала: {user.name}",
+        branch=branch, entity_id=user.id,
+    )
     await db.commit()
     await db.refresh(user)
     return user

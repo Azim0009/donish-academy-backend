@@ -15,7 +15,9 @@ from app.core.config import settings
 from app.core.database import engine
 from app.core.errors import register_error_handlers
 from app.core.health import router as health_router
+from app.core.request_context import RequestContextMiddleware
 from app.core.redis import redis
+from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
 from app.modules.branches.router import router as branches_router
 from app.modules.users.manage_router import director_router as director_users_router
@@ -42,6 +44,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# IP клиента — для журнала аудита
+app.add_middleware(RequestContextMiddleware)
+
 # все ошибки — в формате { data: null, error: {...}, meta: null }
 register_error_handlers(app)
 
@@ -54,6 +59,7 @@ api.include_router(users_router)
 api.include_router(branches_router)
 api.include_router(director_users_router)
 api.include_router(super_users_router)
+api.include_router(audit_router)
 app.include_router(api)
 
 # открытые файлы (фото филиала). Паспорта лежат в private/ и сюда не попадают
