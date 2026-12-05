@@ -18,6 +18,8 @@ from app.core.health import router as health_router
 from app.core.redis import redis
 from app.modules.auth.router import router as auth_router
 from app.modules.branches.router import router as branches_router
+from app.modules.users.manage_router import director_router as director_users_router
+from app.modules.users.manage_router import super_router as super_users_router
 from app.modules.users.router import router as users_router
 
 
@@ -50,6 +52,8 @@ api = APIRouter(prefix="/api/v1")
 api.include_router(auth_router)
 api.include_router(users_router)
 api.include_router(branches_router)
+api.include_router(director_users_router)
+api.include_router(super_users_router)
 app.include_router(api)
 
 # открытые файлы (фото филиала). Паспорта лежат в private/ и сюда не попадают

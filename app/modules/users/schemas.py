@@ -123,3 +123,83 @@ def to_list_item(user: User) -> UserListItem:
         roles=user.all_roles,
         denied_sections=user.denied_sections or [],
     )
+
+
+# ---------- Управление пользователями (директор и SuperAdmin) ----------
+PHONE_RE = re.compile(r"^\+?[\d\s()-]{9,20}$")
+LOGIN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,29}$")
+HTML_RE = re.compile(r"<[^>]*>")
+
+
+def check_no_html(value: str | None) -> str | None:
+    if value and HTML_RE.search(value):
+        raise ValueError("HTML-теги нельзя")
+    return value.strip() if value else value
+
+
+def check_phone(value: str | None) -> str | None:
+    if value and not PHONE_RE.match(value):
+        raise ValueError("Неверный номер телефона")
+    return value or None
+
+
+def check_login(value: str | None) -> str | None:
+    if value is None:
+        return None
+    value = value.strip().lower()
+    if not LOGIN_RE.match(value):
+        raise ValueError("Логин: латиница, цифры, точка, дефис, 3–30 символов")
+    return value
+
+
+class UserCreateIn(CamelModel):
+    """POST /director/users — директор добавляет сотрудника или ученика своего филиала.
+
+    Сотрудник входит по логину (login@donish.tj), ученик — по телефону.
+    """
+
+    name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=9, max_length=20)
+    role: str
+    # группы появятся на этапе 4 — пока принимаем и не используем
+    group_id: str | None = None
+    login: str | None = None
+    password: str
+
+    no_html = field_validator("name")(check_no_html)
+    phone_ok = field_validator("phone")(check_phone)
+    login_ok = field_validator("login")(check_login)
+    check_password = field_validator("password")(check_password_rules)
+
+
+class PersonUpdateIn(CamelModel):
+    """PATCH /director/users/{id} и /superadmin/users/{id} — ФИО, телефоны, новый пароль."""
+
+    name: str | None = Field(None, min_length=2, max_length=120)
+    first_name: str | None = Field(None, max_length=60)
+    last_name: str | None = Field(None, max_length=60)
+    phone: str | None = None
+    phone2: str | None = None
+    password: str | None = None
+
+    no_html = field_validator("name", "first_name", "last_name")(check_no_html)
+    phone_ok = field_validator("phone", "phone2")(check_phone)
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str | None) -> str | None:
+        return check_password_rules(value) if value else None
+
+
+class AccessIn(CamelModel):
+    """PATCH .../users/{id}/access — роли сотрудника и выключенные разделы."""
+
+    roles: list[str] = []
+    denied_sections: list[str] = Field(default_factory=list, max_length=100)
+
+
+class UserCard(CamelModel):
+    """GET /director/users/{id} — карточка: человек и его группы (группы — этап 4)."""
+
+    user: UserListItem
+    groups: list[dict] = []

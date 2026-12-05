@@ -1,0 +1,199 @@
+"""Управление пользователями: директор — в своём филиале, SuperAdmin — во всей сети.
+
+Главные правила:
+- директор видит и меняет только людей своего филиала (ensure_branch);
+- директор не трогает директоров и SuperAdmin и не выдаёт эти роли;
+- блокировка и новый пароль сразу выкидывают человека со всех устройств.
+"""
+
+import uuid
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.deps import ensure_branch
+from app.core.responses import ApiError
+from app.core.security import hash_password
+from app.modules.auth import sessions
+from app.modules.users import repository as users_repo
+from app.modules.users.models import ROLES, User, UserRole
+from app.modules.users.schemas import AccessIn, PersonUpdateIn, UserCreateIn
+
+# кого директор может добавить и какие роли выдать (как DIRECTOR_ASSIGNABLE во фронтенде)
+DIRECTOR_ASSIGNABLE = ("administrator", "mentor", "accountant", "cleaner", "sales")
+# эти роли выдаёт только SuperAdmin
+TOP_ROLES = ("director", "super_admin")
+
+
+def not_found() -> ApiError:
+    return ApiError(404, "ENTITY_NOT_FOUND", "Пользователь не найден")
+
+
+def forbidden(message: str = "Нет прав") -> ApiError:
+    return ApiError(403, "FORBIDDEN", message)
+
+
+# ---------- Списки ----------
+def _search(query, search: str | None):
+    if not search:
+        return query
+    like = f"%{search.strip()}%"
+    return query.where(
+        or_(User.name.ilike(like), User.email.ilike(like), User.phone.ilike(like))
+    )
+
+
+def _has_role(role: str):
+    """Основная роль или дополнительная (мульти-роль)."""
+    extra = select(UserRole.user_id).where(UserRole.role == role)
+    return or_(User.role == role, User.id.in_(extra))
+
+
+async def list_branch_users(
+    db: AsyncSession, branch_id: uuid.UUID, role: str | None, search: str | None
+) -> list[User]:
+    """Директор: люди его филиала. role=staff — все сотрудники (не ученики и не директор)."""
+    query = select(User).where(User.branch_id == branch_id).order_by(User.created_at.desc())
+    if role == "staff":
+        query = query.where(or_(*[_has_role(r) for r in DIRECTOR_ASSIGNABLE]))
+    elif role:
+        query = query.where(_has_role(role))
+    return list((await db.execute(_search(query, search))).scalars())
+
+
+async def list_all_users(
+    db: AsyncSession, role: str | None, branch_id: uuid.UUID | None, search: str | None
+) -> list[User]:
+    """SuperAdmin: все пользователи сети."""
+    query = select(User).order_by(User.created_at.desc())
+    if role:
+        query = query.where(_has_role(role))
+    if branch_id:
+        query = query.where(User.branch_id == branch_id)
+    return list((await db.execute(_search(query, search))).scalars())
+
+
+# ---------- Один пользователь ----------
+async def get_user(db: AsyncSession, user_id: uuid.UUID) -> User:
+    user = await users_repo.get_by_id(db, user_id)
+    if user is None:
+        raise not_found()
+    return user
+
+
+async def get_for_director(db: AsyncSession, director: User, user_id: uuid.UUID) -> User:
+    """Человек из филиала директора. Чужой филиал — 403 BRANCH_ACCESS_DENIED."""
+    user = await get_user(db, user_id)
+    ensure_branch(director, user.branch_id)
+    return user
+
+
+def director_can_manage(user: User) -> None:
+    if user.role in TOP_ROLES:
+        raise forbidden("Директора и SuperAdmin меняет только SuperAdmin")
+
+
+# ---------- Создание (директор) ----------
+async def create_branch_user(db: AsyncSession, director: User, data: UserCreateIn) -> User:
+    if data.role != "student" and data.role not in DIRECTOR_ASSIGNABLE:
+        raise forbidden("Эту должность директор назначить не может")
+
+    email = None
+    if data.role == "student":
+        # ученик входит по последним 9 цифрам телефона — они не должны повторяться
+        last9 = "".join(ch for ch in data.phone if ch.isdigit())[-9:]
+        if await users_repo.get_student_by_phone(db, last9):
+            raise ApiError(409, "CONFLICT", "Ученик с таким телефоном уже есть")
+    else:
+        if not data.login:
+            raise ApiError(422, "VALIDATION_ERROR", "Проверьте поля", {"login": "Введите логин"})
+        email = f"{data.login}@{settings.staff_email_domain}"
+        if await users_repo.get_by_email(db, email):
+            raise ApiError(409, "EMAIL_ALREADY_EXISTS", "Такой логин уже занят")
+
+    user = User(
+        email=email,
+        phone=data.phone,
+        name=data.name,
+        password_hash=hash_password(data.password),
+        role=data.role,
+        branch_id=director.branch_id,
+        is_blocked=False,
+        language="ru",
+        theme="light",
+        xp=0,
+        denied_sections=[],
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+# ---------- Изменение ----------
+async def update_person(db: AsyncSession, user: User, data: PersonUpdateIn) -> User:
+    if data.name is not None:
+        user.name = data.name
+    if data.first_name is not None:
+        user.first_name = data.first_name or None
+    if data.last_name is not None:
+        user.last_name = data.last_name or None
+    if data.phone is not None:
+        user.phone = data.phone
+    if "phone2" in data.model_fields_set:
+        user.phone2 = data.phone2
+    if data.password:
+        user.password_hash = hash_password(data.password)
+    await db.commit()
+    await db.refresh(user)
+    if data.password:
+        # новый пароль — старые входы на всех устройствах больше не работают
+        await sessions.end_all_sessions(user.id)
+    return user
+
+
+async def set_access(db: AsyncSession, user: User, data: AccessIn, allowed: set[str]) -> User:
+    """Дополнительные роли и выключенные разделы. Основную роль не меняем."""
+    wanted = [r for r in dict.fromkeys(data.roles) if r != user.role]
+    bad = [r for r in wanted if r not in allowed]
+    if bad:
+        raise forbidden("Эту роль может дать только SuperAdmin")
+
+    # меняем только разницу: лишние роли убираем, новые добавляем
+    current = {r.role: r for r in user.extra_roles}
+    for role, link in current.items():
+        if role not in wanted:
+            user.extra_roles.remove(link)
+    for role in wanted:
+        if role not in current:
+            user.extra_roles.append(UserRole(role=role))
+    user.denied_sections = list(dict.fromkeys(data.denied_sections))
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+async def toggle_block(db: AsyncSession, user: User) -> User:
+    user.is_blocked = not user.is_blocked
+    await db.commit()
+    await db.refresh(user)
+    if user.is_blocked:
+        # заблокированный вылетает сразу, даже если он сейчас на сайте
+        await sessions.end_all_sessions(user.id)
+    return user
+
+
+async def delete_user(db: AsyncSession, user: User) -> None:
+    await db.delete(user)
+    await db.commit()
+    await sessions.end_all_sessions(user.id)
+
+
+# доп. роли, которые даёт SuperAdmin: все, кроме SuperAdmin и ученика
+SUPER_ASSIGNABLE = set(ROLES) - {"super_admin", "student"}
+
+
+def not_self(current: User, target: User) -> None:
+    if current.id == target.id:
+        raise forbidden("Свой аккаунт так менять нельзя")

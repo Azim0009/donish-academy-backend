@@ -1,0 +1,124 @@
+"""Управление пользователями.
+
+/director/users/...    — директор, только свой филиал
+/superadmin/users/...  — SuperAdmin, вся сеть
+"""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, status
+
+from app.core.deps import DB, require_role
+from app.core.responses import Envelope, ok
+from app.modules.users import management as m
+from app.modules.users.models import User
+from app.modules.users.schemas import (
+    AccessIn,
+    PersonUpdateIn,
+    UserCard,
+    UserCreateIn,
+    UserListItem,
+    to_list_item,
+)
+
+Director = Annotated[User, Depends(require_role("director"))]
+SuperAdmin = Annotated[User, Depends(require_role("super_admin"))]
+Search = Annotated[str | None, Query(max_length=100)]
+
+# ---------- Директор ----------
+director_router = APIRouter(prefix="/director/users", tags=["director: пользователи"])
+
+
+@director_router.get("", response_model=Envelope[list[UserListItem]])
+async def director_list(
+    director: Director,
+    db: DB,
+    role: str | None = None,
+    search: Search = None,
+    group_id: str | None = Query(None, alias="groupId"),  # группы — этап 4
+):
+    users = await m.list_branch_users(db, director.branch_id, role, search)
+    return ok([to_list_item(u) for u in users])
+
+
+@director_router.post(
+    "", response_model=Envelope[UserListItem], status_code=status.HTTP_201_CREATED
+)
+async def director_create(data: UserCreateIn, director: Director, db: DB):
+    user = await m.create_branch_user(db, director, data)
+    return ok(to_list_item(user))
+
+
+@director_router.get("/{user_id}", response_model=Envelope[UserCard])
+async def director_get(user_id: uuid.UUID, director: Director, db: DB):
+    user = await m.get_for_director(db, director, user_id)
+    return ok(UserCard(user=to_list_item(user)))
+
+
+@director_router.patch("/{user_id}", response_model=Envelope[UserListItem])
+async def director_update(user_id: uuid.UUID, data: PersonUpdateIn, director: Director, db: DB):
+    user = await m.get_for_director(db, director, user_id)
+    m.director_can_manage(user)
+    return ok(to_list_item(await m.update_person(db, user, data)))
+
+
+@director_router.patch("/{user_id}/access", response_model=Envelope[UserListItem])
+async def director_access(user_id: uuid.UUID, data: AccessIn, director: Director, db: DB):
+    user = await m.get_for_director(db, director, user_id)
+    m.director_can_manage(user)
+    user = await m.set_access(db, user, data, allowed=set(m.DIRECTOR_ASSIGNABLE))
+    return ok(to_list_item(user))
+
+
+@director_router.patch("/{user_id}/block", response_model=Envelope[UserListItem])
+async def director_block(user_id: uuid.UUID, director: Director, db: DB):
+    user = await m.get_for_director(db, director, user_id)
+    m.director_can_manage(user)
+    return ok(to_list_item(await m.toggle_block(db, user)))
+
+
+@director_router.delete("/{user_id}", response_model=Envelope[None])
+async def director_delete(user_id: uuid.UUID, director: Director, db: DB):
+    user = await m.get_for_director(db, director, user_id)
+    m.director_can_manage(user)
+    await m.delete_user(db, user)
+    return ok(None)
+
+
+# ---------- SuperAdmin ----------
+super_router = APIRouter(prefix="/superadmin/users", tags=["superadmin: пользователи"])
+
+
+@super_router.get("", response_model=Envelope[list[UserListItem]])
+async def super_list(
+    _: SuperAdmin,
+    db: DB,
+    role: str | None = None,
+    branch_id: uuid.UUID | None = Query(None, alias="branchId"),
+    search: Search = None,
+):
+    users = await m.list_all_users(db, role, branch_id, search)
+    return ok([to_list_item(u) for u in users])
+
+
+@super_router.patch("/{user_id}", response_model=Envelope[UserListItem])
+async def super_update(user_id: uuid.UUID, data: PersonUpdateIn, _: SuperAdmin, db: DB):
+    user = await m.get_user(db, user_id)
+    return ok(to_list_item(await m.update_person(db, user, data)))
+
+
+@super_router.patch("/{user_id}/access", response_model=Envelope[UserListItem])
+async def super_access(user_id: uuid.UUID, data: AccessIn, admin: SuperAdmin, db: DB):
+    user = await m.get_user(db, user_id)
+    m.not_self(admin, user)
+    user = await m.set_access(db, user, data, allowed=m.SUPER_ASSIGNABLE)
+    return ok(to_list_item(user))
+
+
+@super_router.delete("/{user_id}", response_model=Envelope[None])
+async def super_delete(user_id: uuid.UUID, admin: SuperAdmin, db: DB):
+    user = await m.get_user(db, user_id)
+    m.not_self(admin, user)
+    await m.delete_user(db, user)
+    return ok(None)

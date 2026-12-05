@@ -1,29 +1,18 @@
 """Схемы филиала: что приходит с формы и что уходит на фронтенд (Branch в models.ts)."""
 
-import re
 import uuid
 from datetime import datetime
 
 from pydantic import EmailStr, Field, field_validator
 
 from app.core.responses import CamelModel
-from app.modules.users.schemas import UserListItem, check_password_rules
-
-PHONE_RE = re.compile(r"^\+?[\d\s()-]{9,20}$")
-LOGIN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,29}$")
-HTML_RE = re.compile(r"<[^>]*>")
-
-
-def check_no_html(value: str) -> str:
-    if HTML_RE.search(value):
-        raise ValueError("HTML-теги нельзя")
-    return value.strip()
-
-
-def check_phone(value: str | None) -> str | None:
-    if value and not PHONE_RE.match(value):
-        raise ValueError("Неверный номер телефона")
-    return value or None
+from app.modules.users.schemas import (
+    UserListItem,
+    check_login,
+    check_no_html,
+    check_password_rules,
+    check_phone,
+)
 
 
 class BranchIn(CamelModel):
@@ -98,11 +87,4 @@ class DirectorIn(CamelModel):
     no_html = field_validator("name", "first_name", "last_name")(check_no_html)
     phone_ok = field_validator("phone", "phone2")(check_phone)
     check_password = field_validator("password")(check_password_rules)
-
-    @field_validator("login")
-    @classmethod
-    def check_login(cls, value: str) -> str:
-        value = value.strip().lower()
-        if not LOGIN_RE.match(value):
-            raise ValueError("Логин: латиница, цифры, точка, дефис, 3–30 символов")
-        return value
+    login_ok = field_validator("login")(check_login)
