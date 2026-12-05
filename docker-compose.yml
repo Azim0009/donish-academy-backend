@@ -1,0 +1,56 @@
+# Сервисы для разработки: база, Redis и хранилище файлов.
+# Запуск:  docker compose up -d   (поднимет postgres и redis)
+# Сам бэкенд пока запускаем на Mac (uvicorn), он подключается к этим контейнерам.
+services:
+  postgres:
+    image: postgres:17
+    container_name: donish-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-donish}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-donish_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-donish}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-donish} -d ${POSTGRES_DB:-donish}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7
+    container_name: donish-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Хранилище файлов (S3). Нужно только с этапа 7 (фото чеков, файлы).
+  # Образ minio/minio больше не публикуется в Docker Hub — замену выберем на этапе 7.
+  # Поэтому сервис выключен (profile "files") и не запускается по `docker compose up -d`.
+  minio:
+    profiles: ["files"]
+    image: minio/minio:latest
+    container_name: donish-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-donish}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-donish_dev_password}
+    ports:
+      - "9000:9000" # API S3
+      - "9001:9001" # веб-консоль
+    volumes:
+      - minio_data:/data
+
+# Данные живут в volumes — не пропадают, если удалить контейнер
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
