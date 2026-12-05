@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    app_env: str = "dev"
+    app_env: str = "dev"  # dev | test | staging | production
     app_name: str = "Donish Academy API"
 
     postgres_user: str = "donish"
@@ -26,6 +26,22 @@ class Settings(BaseSettings):
 
     # строка «адрес1,адрес2» → список
     cors_origins: str = "http://localhost:5173"
+    # адрес фронтенда — для ссылки «восстановить пароль»
+    frontend_url: str = "http://localhost:5173"
+
+    # --- Вход и токены ---
+    # секрет для подписи JWT; на сервере — длинная случайная строка, только в .env
+    jwt_secret: str = "dev-secret-change-me-in-production-0123456789"
+    access_token_minutes: int = 15
+    refresh_token_days: int = 30
+    # cookie с refresh-токеном: Secure — только по HTTPS (на сервере True)
+    cookie_secure: bool = False
+    cookie_domain: str | None = None
+    # логин сотрудника «azim» = почта «azim@donish.tj»
+    staff_email_domain: str = "donish.tj"
+    # защита от подбора пароля
+    login_max_attempts: int = 5
+    login_block_minutes: int = 15
 
     @property
     def database_url(self) -> str:

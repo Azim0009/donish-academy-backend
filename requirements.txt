@@ -3,6 +3,7 @@ fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30
 pydantic>=2.7,<3
 pydantic-settings>=2.3
+email-validator>=2.1
 
 # База данных
 sqlalchemy[asyncio]>=2.0.30,<2.1
@@ -11,6 +12,10 @@ alembic>=1.13
 
 # Redis (кэш, лимиты, очередь)
 redis>=5.0
+
+# Вход и безопасность
+PyJWT>=2.8
+bcrypt>=4.1
 
 # Тесты и качество кода
 pytest>=8.2

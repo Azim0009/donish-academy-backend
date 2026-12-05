@@ -16,8 +16,9 @@ pip install -r requirements.txt
 # 3. Настройки
 cp .env.example .env
 
-# 4. Таблицы в базе
+# 4. Таблицы в базе и демо-пользователи (пароль у всех: password1)
 alembic upgrade head
+python -m app.scripts.seed_dev
 
 # 5. Сервер
 uvicorn app.main:app --reload
@@ -38,7 +39,7 @@ uvicorn app.main:app --reload
 ## Полезное
 
 ```bash
-pytest                                   # тесты
+pytest                                   # тесты (нужен docker compose up -d)
 ruff check . && ruff format .            # проверка и форматирование кода
 alembic revision --autogenerate -m "..." # новая миграция после изменения models.py
 docker compose down                      # остановить сервисы (данные остаются)
