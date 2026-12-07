@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.responses import ApiError
 from app.modules.audit import service as audit
-from app.modules.learning.models import CourseModule, Lesson, Track
+from app.modules.learning.models import CourseModule, Lesson, LessonProgress, Track
 from app.modules.learning.schemas import (
     CodeFiles,
     ExerciseData,
@@ -148,6 +148,30 @@ async def create_track(db: AsyncSession, actor: User, data: TrackCreateIn) -> Tr
     await db.commit()
     await db.refresh(track)
     return track
+
+
+async def delete_track(db: AsyncSession, actor: User, track: Track) -> None:
+    """Удалить курс со всеми модулями и уроками.
+
+    Нельзя, если по курсу есть группы или ученики уже проходили уроки —
+    иначе пропадёт их прогресс.
+    """
+    from app.modules.groups.models import Group  # здесь, чтобы не было круговых импортов
+
+    if await db.scalar(select(func.count()).select_from(Group).where(Group.track_id == track.id)):
+        raise ApiError(409, "CONFLICT", "По этому курсу есть группы. Сначала удалите группы")
+    has_progress = await db.scalar(
+        select(func.count())
+        .select_from(LessonProgress)
+        .join(Lesson, Lesson.id == LessonProgress.lesson_id)
+        .join(CourseModule, CourseModule.id == Lesson.module_id)
+        .where(CourseModule.track_id == track.id)
+    )
+    if has_progress:
+        raise ApiError(409, "CONFLICT", "Ученики уже проходили этот курс — удалить нельзя")
+    audit.record(db, actor, "Delete", "Track", f"Удалён курс «{track.title}»", branch=actor.branch, entity_id=track.id)
+    await db.delete(track)  # модули и уроки удалятся вместе с курсом
+    await db.commit()
 
 
 async def set_active(db: AsyncSession, actor: User, track_id: uuid.UUID, active: bool) -> Track:

@@ -175,3 +175,36 @@ async def test_courses_of_other_branch_are_hidden(client):
     hst = bearer((await login(client, "900000002")).json()["data"]["accessToken"])
     assert (await client.get("/api/v1/tracks", headers=hst)).json()["data"] == []
     assert (await client.get(f"/api/v1/lessons/{c['l1']['id']}", headers=hst)).status_code == 404
+
+
+async def test_director_deletes_course_without_groups(client):
+    branch = await make_branch()
+    hd = await headers(client, "director@donish.tj", "director", branch)
+    c = await build_course(client, hd)
+    url = f"{D}/tracks/{c['track']['id']}"
+
+    # курс с группой удалить нельзя
+    await make_user("superadmin@donish.tj", "super_admin")
+    hs = bearer((await login(client, "superadmin")).json()["data"]["accessToken"])
+    await client.patch(f"/api/v1/superadmin/tracks/{c['track']['id']}", json={"isActive": True}, headers=hs)
+    group = (await client.post("/api/v1/director/groups", json={"name": "G-1", "trackId": c["track"]["id"]}, headers=hd)).json()["data"]
+    res = await client.delete(url, headers=hd)
+    assert res.status_code == 409
+
+    # директор другого филиала не видит курс
+    other = await make_branch("Худжанд")
+    h2 = await headers(client, "director2@donish.tj", "director", other)
+    assert (await client.delete(url, headers=h2)).status_code == 404
+
+    # без групп — удаляется вместе с модулями и уроками
+    import uuid
+
+    from app.core.database import SessionLocal
+    from app.modules.groups.models import Group
+
+    async with SessionLocal() as db:
+        await db.delete(await db.get(Group, uuid.UUID(group["id"])))
+        await db.commit()
+    assert (await client.delete(url, headers=hd)).status_code == 200
+    assert (await client.get(f"{D}/tracks", headers=hd)).json()["data"] == []
+    assert (await client.get(f"{D}/lessons/{c['l1']['id']}", headers=hd)).status_code == 404

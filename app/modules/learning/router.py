@@ -61,6 +61,13 @@ async def director_create_track(data: TrackCreateIn, director: Director, db: DB)
     return ok(await s.track_out(db, await s.create_track(db, director, data)))
 
 
+@director_router.delete("/tracks/{track_id}", response_model=Envelope[None])
+async def director_delete_track(track_id: uuid.UUID, director: Director, db: DB):
+    """Только курс своего филиала, без групп и без прогресса учеников."""
+    await s.delete_track(db, director, await s.get_track(db, track_id, branch_id=director.branch_id))
+    return ok(None)
+
+
 @director_router.get("/tracks/{track_id}/modules", response_model=Envelope[TrackModulesOut])
 async def director_modules(track_id: uuid.UUID, director: Director, db: DB):
     track = await s.get_track(db, track_id, branch_id=director.branch_id)
