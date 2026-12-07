@@ -194,3 +194,36 @@ class QuizResultOut(CamelModel):
     passed: bool
     # правильные ответы показываем только ПОСЛЕ проверки
     correct: dict[str, int]
+
+
+# ---------- Прогресс (задача 4.3) ----------
+class CurrentLesson(CamelModel):
+    id: uuid.UUID
+    title: str
+    module_title: str
+
+
+class ActivityDay(CamelModel):
+    date: str
+    count: int
+
+
+class ProgressOut(CamelModel):
+    """GET /progress/me — как Progress в models.ts."""
+
+    user_id: uuid.UUID
+    track_id: uuid.UUID | None
+    xp_earned: int
+    level: int
+    xp_for_next_level: int
+    xp_in_level: int
+    completed_lessons: int
+    total_lessons: int
+    streak_days: int
+    quiz_average: int
+    activity_calendar: list[ActivityDay]
+    current_lesson: CurrentLesson | None
+
+
+class CompleteOut(CamelModel):
+    xp_earned: int

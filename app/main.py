@@ -20,7 +20,12 @@ from app.core.redis import redis
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
 from app.modules.branches.router import router as branches_router
+from app.modules.groups.router import director_router as director_groups_router
+from app.modules.groups.router import mentor_router as mentor_groups_router
+from app.modules.groups.router import student_router as groups_student_router
 from app.modules.learning.router import director_router as director_learning_router
+from app.modules.live.router import mentor_router as mentor_live_router
+from app.modules.live.router import student_router as live_student_router
 from app.modules.learning.router import student_router as learning_router
 from app.modules.learning.router import super_router as super_learning_router
 from app.modules.users.manage_router import director_router as director_users_router
@@ -66,6 +71,11 @@ api.include_router(audit_router)
 api.include_router(director_learning_router)
 api.include_router(learning_router)
 api.include_router(super_learning_router)
+api.include_router(director_groups_router)
+api.include_router(mentor_groups_router)
+api.include_router(groups_student_router)
+api.include_router(mentor_live_router)
+api.include_router(live_student_router)
 app.include_router(api)
 
 # открытые файлы (фото филиала). Паспорта лежат в private/ и сюда не попадают

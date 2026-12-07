@@ -21,10 +21,14 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
+import app.models  # noqa: F401 — все таблицы, чтобы связи между ними работали
 from app.core.config import settings
 from app.core.database import SessionLocal, engine
 from app.core.security import hash_password
 from app.modules.branches.models import Branch
+from app.modules.groups.models import Group
+from app.modules.learning.models import CourseModule, Track
+from app.modules.live.models import LiveSession
 from app.scripts.seed_learning import seed_learning
 from app.modules.users import repository as users_repo
 from app.modules.users.models import User, UserRole
@@ -115,6 +119,99 @@ class People:
         }
 
 
+# (название, расписание, формат, кабинет) — как группы в mocks/db.ts
+GROUPS = [
+    ("FS-01", "Пн/Ср/Пт · 14:00–16:00", "online", None),
+    ("FS-02", "Пн/Ср/Пт · 09:00–11:00", "online", None),
+    ("FS-03", "Вт/Чт/Сб · 16:30–18:30", "offline", "Кабинет 4 · пр. Рудаки, 84"),
+    ("FS-04", "Вт/Чт/Сб · 10:00–12:00", "offline", "Кабинет 5 · пр. Рудаки, 84"),
+]
+
+
+async def seed_groups(db, branch: Branch) -> int:
+    """4 группы курса Fullstack + AI. Демо-ментор ведёт FS-01 и FS-02, демо-ученик — в FS-01.
+    Ученики филиала без группы распределяются по группам по очереди."""
+    track = (await db.execute(select(Track).where(Track.title == "Fullstack + AI"))).scalar_one()
+    mentors = list(
+        (
+            await db.execute(
+                select(User)
+                .where(User.branch_id == branch.id, User.role == "mentor")
+                .order_by(User.created_at)
+            )
+        ).scalars()
+    )
+    demo_mentor = next(m for m in mentors if m.email == "mentor@donish.tj")
+    others = [m for m in mentors if m is not demo_mentor] or [demo_mentor]
+    owners = [demo_mentor, demo_mentor, others[0], others[min(1, len(others) - 1)]]
+
+    created, groups = 0, []
+    for (name, schedule, fmt, room), mentor in zip(GROUPS, owners, strict=True):
+        group = (
+            await db.execute(select(Group).where(Group.branch_id == branch.id, Group.name == name))
+        ).scalar_one_or_none()
+        if group is None:
+            group = Group(
+                branch_id=branch.id,
+                track_id=track.id,
+                mentor_id=mentor.id,
+                name=name,
+                schedule=schedule,
+                format=fmt,
+                room=room,
+                capacity=16,
+                start_date=(datetime.now(UTC) - timedelta(days=60)).date(),
+                ai_mentor=name == "FS-01",  # в FS-01 AI-ментор включён
+                ai_hints_only=True,
+            )
+            db.add(group)
+            await db.flush()
+            created += 1
+        groups.append(group)
+
+    students = list(
+        (
+            await db.execute(
+                select(User)
+                .where(User.branch_id == branch.id, User.role == "student", User.group_id.is_(None))
+                .order_by(User.created_at)
+            )
+        ).scalars()
+    )
+    for i, student in enumerate(students):
+        student.group_id = groups[0].id if student.email == "student@donish.tj" else groups[i % 4].id
+    await db.flush()
+    await seed_live(db, groups[0], track)
+    return created
+
+
+async def seed_live(db, group: Group, track: Track) -> None:
+    """Онлайн-уроки FS-01: 4 прошедших с записью и 2 ближайших (14:00 по Душанбе = 09:00 UTC)."""
+    if (await db.execute(select(LiveSession.id).where(LiveSession.group_id == group.id))).first():
+        return
+    first_module = (
+        await db.execute(
+            select(CourseModule).where(CourseModule.track_id == track.id).order_by(CourseModule.position)
+        )
+    ).scalars().first()
+    today = datetime.now(UTC).replace(hour=9, minute=0, second=0, microsecond=0)
+    days = [-9, -7, -4, -2, 1, 3]  # минус — уже прошли
+    for lesson, shift in zip(first_module.lessons, days, strict=False):
+        db.add(
+            LiveSession(
+                group_id=group.id,
+                lesson_id=lesson.id,
+                starts_at=today + timedelta(days=shift),
+                duration_minutes=120,
+                join_url="https://meet.google.com/abc-defg-hij",
+                provider="google_meet",
+                recording_url="https://www.youtube.com/watch?v=UB1O30fR-EE" if shift < 0 else None,
+                is_cancelled=False,
+            )
+        )
+    await db.flush()
+
+
 async def main() -> None:
     if settings.app_env == "production":
         raise SystemExit("Демо-данные на production не создаются")
@@ -199,11 +296,14 @@ async def main() -> None:
         # --- курсы, модули и уроки ---
         created["tracks"] = await seed_learning(db)
 
+        # --- группы Душанбе ---
+        created["groups"] = await seed_groups(db, branches["Душанбе"])
+
         await db.commit()
     await engine.dispose()
     print(
         f"Готово: филиалов создано {created['branches']}, людей создано {created['users']}, "
-        f"курсов создано {created['tracks']}. "
+        f"курсов создано {created['tracks']}, групп создано {created['groups']}. "
         f"Пароль у всех — {PASSWORD}"
     )
 

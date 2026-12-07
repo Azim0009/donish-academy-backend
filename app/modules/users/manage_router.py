@@ -8,9 +8,12 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import or_, select
 
 from app.core.deps import DB, require_role
 from app.core.responses import Envelope, ok
+from app.modules.groups import service as groups
+from app.modules.groups.models import Group
 from app.modules.users import management as m
 from app.modules.users.models import User
 from app.modules.users.schemas import (
@@ -36,9 +39,9 @@ async def director_list(
     db: DB,
     role: str | None = None,
     search: Search = None,
-    group_id: str | None = Query(None, alias="groupId"),  # группы — этап 4
+    group_id: uuid.UUID | None = Query(None, alias="groupId"),
 ):
-    users = await m.list_branch_users(db, director.branch_id, role, search)
+    users = await m.list_branch_users(db, director.branch_id, role, search, group_id)
     return ok([to_list_item(u) for u in users])
 
 
@@ -53,7 +56,12 @@ async def director_create(data: UserCreateIn, director: Director, db: DB):
 @director_router.get("/{user_id}", response_model=Envelope[UserCard])
 async def director_get(user_id: uuid.UUID, director: Director, db: DB):
     user = await m.get_for_director(db, director, user_id)
-    return ok(UserCard(user=to_list_item(user)))
+    # группы человека: ученика — его группа, ментора — группы, которые он ведёт
+    rows = await db.execute(
+        select(Group).where(or_(Group.mentor_id == user.id, Group.id == user.group_id))
+    )
+    outs = await groups.groups_out(db, list(rows.scalars()))
+    return ok(UserCard(user=to_list_item(user), groups=[o.model_dump(by_alias=True) for o in outs]))
 
 
 @director_router.patch("/{user_id}", response_model=Envelope[UserListItem])

@@ -5,8 +5,9 @@ SuperAdmin включает и выключает курс, директор н�
 """
 
 import uuid
+from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, IdMixin, TimestampMixin
@@ -83,3 +84,25 @@ class Lesson(IdMixin, TimestampMixin, Base):
     quiz: Mapped[list[dict]] = mapped_column(JSON, default=list)
 
     module: Mapped[CourseModule] = relationship(back_populates="lessons")
+
+
+class LessonProgress(IdMixin, TimestampMixin, Base):
+    """Прогресс ученика по уроку: тест и «урок пройден». Одна строка на ученика и урок."""
+
+    __tablename__ = "lesson_progress"
+    __table_args__ = (UniqueConstraint("user_id", "lesson_id"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    lesson_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("lessons.id", ondelete="CASCADE"), index=True
+    )
+    # лучший результат теста
+    quiz_score: Mapped[int | None] = mapped_column(Integer)
+    quiz_total: Mapped[int | None] = mapped_column(Integer)
+    quiz_passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # когда урок отмечен пройденным (null — ещё нет)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # сколько Doll получено за урок
+    xp_earned: Mapped[int] = mapped_column(Integer, default=0)

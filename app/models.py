@@ -6,7 +6,9 @@
 from app.core.database import Base
 from app.modules.audit.models import AuditLog
 from app.modules.branches.models import Branch
-from app.modules.learning.models import CourseModule, Lesson, Track
+from app.modules.groups.models import Group
+from app.modules.learning.models import CourseModule, Lesson, LessonProgress, Track
+from app.modules.live.models import LiveSession
 from app.modules.users.models import User, UserRole
 
 __all__ = [
@@ -14,7 +16,10 @@ __all__ = [
     "Base",
     "Branch",
     "CourseModule",
+    "Group",
     "Lesson",
+    "LessonProgress",
+    "LiveSession",
     "Track",
     "User",
     "UserRole",

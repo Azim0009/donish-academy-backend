@@ -17,6 +17,7 @@ from app.core.responses import ApiError
 from app.core.security import hash_password
 from app.modules.audit import service as audit
 from app.modules.auth import sessions
+from app.modules.groups import service as groups
 from app.modules.users import repository as users_repo
 from app.modules.users.models import ROLES, User, UserRole
 from app.modules.users.schemas import AccessIn, PersonUpdateIn, UserCreateIn
@@ -25,6 +26,13 @@ from app.modules.users.schemas import AccessIn, PersonUpdateIn, UserCreateIn
 DIRECTOR_ASSIGNABLE = ("administrator", "mentor", "accountant", "cleaner", "sales")
 # эти роли выдаёт только SuperAdmin
 TOP_ROLES = ("director", "super_admin")
+
+
+def _uuid(value: str, field: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        raise ApiError(422, "VALIDATION_ERROR", "Проверьте поля", {field: "Неверный id"}) from None
 
 
 def not_found() -> ApiError:
@@ -52,10 +60,16 @@ def _has_role(role: str):
 
 
 async def list_branch_users(
-    db: AsyncSession, branch_id: uuid.UUID, role: str | None, search: str | None
+    db: AsyncSession,
+    branch_id: uuid.UUID,
+    role: str | None,
+    search: str | None,
+    group_id: uuid.UUID | None = None,
 ) -> list[User]:
     """Директор: люди его филиала. role=staff — все сотрудники (не ученики и не директор)."""
     query = select(User).where(User.branch_id == branch_id).order_by(User.created_at.desc())
+    if group_id:
+        query = query.where(User.group_id == group_id)
     if role == "staff":
         query = query.where(or_(*[_has_role(r) for r in DIRECTOR_ASSIGNABLE]))
     elif role:
@@ -126,6 +140,8 @@ async def create_branch_user(db: AsyncSession, director: User, data: UserCreateI
         xp=0,
         denied_sections=[],
     )
+    if data.role == "student" and data.group_id:
+        await groups.put_student_in_group(db, director, user, _uuid(data.group_id, "groupId"))
     db.add(user)
     await db.flush()
     who = "ученик" if data.role == "student" else "сотрудник"

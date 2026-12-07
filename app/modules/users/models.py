@@ -6,6 +6,7 @@ user_roles — дополнительные роли (мульти-роль: «�
 
 import uuid
 from datetime import datetime
+from typing import Optional
 
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -47,6 +48,10 @@ class User(IdMixin, TimestampMixin, Base):
     branch_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("branches.id", ondelete="RESTRICT"), index=True
     )
+    # группа ученика (у сотрудников — пусто)
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("groups.id", ondelete="SET NULL"), index=True
+    )
     is_blocked: Mapped[bool] = mapped_column(Boolean, default=False)
     avatar_url: Mapped[str | None] = mapped_column(String(500))
     language: Mapped[str] = mapped_column(String(2), default="ru")
@@ -56,6 +61,12 @@ class User(IdMixin, TimestampMixin, Base):
     denied_sections: Mapped[list[str]] = mapped_column(JSON, default=list)
 
     branch: Mapped[Branch | None] = relationship(lazy="selectin")
+    # модель Group — в модуле groups (строкой, чтобы не было циклического импорта).
+    # Между users и groups две связи (группа ученика и ментор группы),
+    # поэтому явно говорим: группа ученика — по колонке group_id
+    group: Mapped[Optional["Group"]] = relationship(  # noqa: F821, UP045
+        "Group", foreign_keys=[group_id], lazy="selectin"
+    )
     extra_roles: Mapped[list["UserRole"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", lazy="selectin"
     )

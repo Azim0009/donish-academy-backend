@@ -118,6 +118,8 @@ def to_list_item(user: User) -> UserListItem:
         role=user.role,
         branch_id=user.branch_id,
         branch_name=user.branch.name if user.branch else None,
+        group_id=user.group_id,
+        group_name=user.group.name if user.group else None,
         xp=user.xp,
         last_active_at=user.last_active_at or user.created_at,
         created_at=user.created_at,
@@ -163,7 +165,7 @@ class UserCreateIn(CamelModel):
     name: str = Field(min_length=2, max_length=120)
     phone: str = Field(min_length=9, max_length=20)
     role: str
-    # группы появятся на этапе 4 — пока принимаем и не используем
+    # группа ученика (необязательно); фронтенд может прислать пустую строку
     group_id: str | None = None
     login: str | None = None
     password: str
@@ -201,7 +203,7 @@ class AccessIn(CamelModel):
 
 
 class UserCard(CamelModel):
-    """GET /director/users/{id} — карточка: человек и его группы (группы — этап 4)."""
+    """GET /director/users/{id} — карточка: человек и его группы."""
 
     user: UserListItem
     groups: list[dict] = []

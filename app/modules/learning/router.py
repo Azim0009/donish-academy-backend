@@ -12,8 +12,11 @@ from fastapi import APIRouter, Depends, status
 
 from app.core.deps import DB, CurrentUser, require_role
 from app.core.responses import Envelope, ok
+from app.modules.learning import progress as pr
+from app.modules.live import service as live
 from app.modules.learning import service as s
 from app.modules.learning.schemas import (
+    CompleteOut,
     LessonCreateIn,
     LessonOut,
     LessonSummary,
@@ -22,6 +25,7 @@ from app.modules.learning.schemas import (
     ModuleOut,
     ModuleWithTrackOut,
     NetworkTrackOut,
+    ProgressOut,
     QuizAnswersIn,
     QuizResultOut,
     ReorderIn,
@@ -102,28 +106,58 @@ async def director_save_lesson(lesson_id: uuid.UUID, data: LessonUpdateIn, direc
 student_router = APIRouter(tags=["обучение"])
 
 
+async def modules_with_progress(db, user: User, track) -> tuple[list[ModuleOut], list]:
+    """Модули курса со статусами этого ученика (пройден / идёт / закрыт)."""
+    db_modules = await s.list_modules(db, track.id)
+    outs = [s.module_out(m) for m in db_modules]
+    lesson_ids = [lesson.id for m in db_modules for lesson in m.lessons]
+    pr.apply_progress(outs, db_modules, await pr.progress_map(db, user, lesson_ids))
+    return outs, db_modules
+
+
+async def track_with_progress(db, user: User, track) -> TrackOut:
+    out = await s.track_out(db, track)
+    outs, _ = await modules_with_progress(db, user, track)
+    out.progress = pr.track_progress(outs)
+    return out
+
+
 @student_router.get("/tracks", response_model=Envelope[list[TrackOut]])
-async def tracks(_: CurrentUser, db: DB):
-    return ok(await s.tracks_out(db, await s.list_tracks(db, only_active=True)))
+async def tracks(user: CurrentUser, db: DB):
+    return ok([await track_with_progress(db, user, t) for t in await s.list_tracks(db, only_active=True)])
 
 
 @student_router.get("/tracks/{track_id}", response_model=Envelope[TrackOut])
-async def track(track_id: uuid.UUID, _: CurrentUser, db: DB):
-    return ok(await s.track_out(db, await s.get_track(db, track_id, only_active=True)))
+async def track(track_id: uuid.UUID, user: CurrentUser, db: DB):
+    return ok(await track_with_progress(db, user, await s.get_track(db, track_id, only_active=True)))
 
 
 @student_router.get("/tracks/{track_id}/modules", response_model=Envelope[list[ModuleOut]])
-async def modules(track_id: uuid.UUID, _: CurrentUser, db: DB):
+async def modules(track_id: uuid.UUID, user: CurrentUser, db: DB):
     track = await s.get_track(db, track_id, only_active=True)
-    return ok([s.module_out(m) for m in await s.list_modules(db, track.id)])
+    outs, _ = await modules_with_progress(db, user, track)
+    return ok(outs)
 
 
-@student_router.get("/lessons/{lesson_id}", response_model=Envelope[LessonOut])
-async def lesson(lesson_id: uuid.UUID, _: CurrentUser, db: DB):
+async def open_lesson(db, user: User, lesson_id: uuid.UUID):
+    """Урок включённого курса и не из закрытого модуля."""
     lesson = await s.get_lesson(db, lesson_id)
     module = await s.get_module(db, lesson.module_id)
     await s.get_track(db, module.track_id, only_active=True)  # курс выключен — урока «нет»
+    await pr.ensure_unlocked(db, user, lesson)
+    return lesson
+
+
+@student_router.get("/lessons/{lesson_id}", response_model=Envelope[LessonOut])
+async def lesson(lesson_id: uuid.UUID, user: CurrentUser, db: DB):
+    lesson = await open_lesson(db, user, lesson_id)
     out = await s.lesson_out(db, lesson)
+    pr.lesson_status(out, (await pr.progress_map(db, user, [lesson.id])).get(lesson.id))
+    # онлайн-урок группы ученика по этому уроку и его запись
+    session = await live.for_lesson(db, user, lesson.id)
+    if session:
+        out.live_session = session.model_dump(mode="json", by_alias=True)
+        out.recording_url = session.recording_url or ""
     # ни готовое решение, ни правильные ответы теста ученику заранее не отдаём
     if out.exercise:
         out.exercise.solution_code = None
@@ -133,11 +167,24 @@ async def lesson(lesson_id: uuid.UUID, _: CurrentUser, db: DB):
 
 
 @student_router.post("/lessons/{lesson_id}/quiz", response_model=Envelope[QuizResultOut])
-async def check_quiz(lesson_id: uuid.UUID, data: QuizAnswersIn, _: CurrentUser, db: DB):
-    lesson = await s.get_lesson(db, lesson_id)
-    module = await s.get_module(db, lesson.module_id)
-    await s.get_track(db, module.track_id, only_active=True)
-    return ok(s.check_quiz(lesson, data.answers))
+async def check_quiz(lesson_id: uuid.UUID, data: QuizAnswersIn, user: CurrentUser, db: DB):
+    lesson = await open_lesson(db, user, lesson_id)
+    result = s.check_quiz(lesson, data.answers)
+    await pr.save_quiz(db, user, lesson, result)
+    return ok(result)
+
+
+@student_router.post("/progress/lesson/{lesson_id}/complete", response_model=Envelope[CompleteOut])
+async def complete(lesson_id: uuid.UUID, user: CurrentUser, db: DB):
+    lesson = await open_lesson(db, user, lesson_id)
+    return ok(CompleteOut(xp_earned=await pr.complete_lesson(db, user, lesson)))
+
+
+@student_router.get("/progress/me", response_model=Envelope[ProgressOut])
+async def my_progress(user: CurrentUser, db: DB):
+    track = await pr.my_track(db, user)
+    outs, db_modules = await modules_with_progress(db, user, track) if track else ([], [])
+    return ok(await pr.my_progress(db, user, track, outs, db_modules))
 
 
 # ---------- SuperAdmin ----------
