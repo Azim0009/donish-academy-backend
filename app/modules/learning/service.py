@@ -102,23 +102,46 @@ async def track_out(db: AsyncSession, track: Track) -> TrackOut:
 
 
 # ---------- Курсы ----------
-async def list_tracks(db: AsyncSession, *, only_active: bool) -> list[Track]:
+async def list_tracks(db: AsyncSession, *, only_active: bool, branch_id: uuid.UUID | None) -> list[Track]:
+    """branch_id = None — все курсы сети (SuperAdmin)."""
     query = select(Track).order_by(Track.is_active.desc(), Track.created_at)
     if only_active:
         query = query.where(Track.is_active.is_(True))
+    if branch_id is not None:
+        query = query.where(Track.branch_id == branch_id)
     return list((await db.execute(query)).scalars())
 
 
-async def get_track(db: AsyncSession, track_id: uuid.UUID, *, only_active: bool = False) -> Track:
+async def get_track(
+    db: AsyncSession, track_id: uuid.UUID, *, only_active: bool = False, branch_id: uuid.UUID | None = None
+) -> Track:
+    """Курс чужого филиала — как будто его нет (404)."""
     track = await db.get(Track, track_id)
     if track is None or (only_active and not track.is_active):
+        raise not_found("Курс")
+    if branch_id is not None and track.branch_id != branch_id:
         raise not_found("Курс")
     return track
 
 
+async def get_module_in_branch(db: AsyncSession, module_id: uuid.UUID, branch_id: uuid.UUID | None) -> CourseModule:
+    module = await get_module(db, module_id)
+    await get_track(db, module.track_id, branch_id=branch_id)
+    return module
+
+
+async def get_lesson_in_branch(db: AsyncSession, lesson_id: uuid.UUID, branch_id: uuid.UUID | None) -> Lesson:
+    lesson = await get_lesson(db, lesson_id)
+    await get_module_in_branch(db, lesson.module_id, branch_id)
+    return lesson
+
+
 async def create_track(db: AsyncSession, actor: User, data: TrackCreateIn) -> Track:
     # новый курс выключен, пока его не наполнят и SuperAdmin не включит
-    track = Track(title=data.title, description=data.description, icon="soon", is_active=False, stack=[])
+    track = Track(
+        branch_id=actor.branch_id, title=data.title, description=data.description,
+        icon="soon", is_active=False, stack=[],
+    )
     db.add(track)
     await db.flush()
     audit.record(db, actor, "Create", "Track", f"Создан курс «{track.title}»", branch=actor.branch, entity_id=track.id)
@@ -331,10 +354,10 @@ async def _next_lesson_id(db: AsyncSession, lesson: Lesson) -> uuid.UUID | None:
 
 async def lesson_out(db: AsyncSession, lesson: Lesson) -> LessonOut:
     module = await get_module(db, lesson.module_id)
-    exercise = None
-    if lesson.exercise is not None:
-        # id задания = id урока: по нему ученик отправит решение (этап 5)
-        exercise = ExerciseData(**{**lesson.exercise, "id": str(lesson.id)})
+    # задания нет — отдаём пустое: фронтенд (редактор урока) ждёт объект, а не null.
+    # Пустое задание при сохранении снова станет «задания нет» (clean_exercise).
+    # id задания = id урока: по нему ученик отправит решение (этап 5)
+    exercise = ExerciseData(**{**(lesson.exercise or {}), "id": str(lesson.id)})
     return LessonOut(
         id=lesson.id,
         module_id=module.id,

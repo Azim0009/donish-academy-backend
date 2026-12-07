@@ -96,8 +96,21 @@ async def test_next_module_opens_and_progress(client):
 
 
 async def test_staff_cannot_complete(client):
+    """Ментор того же филиала видит урок, но завершать уроки может только ученик."""
+    from sqlalchemy import select
+
+    from app.core.database import SessionLocal
+    from app.modules.branches.models import Branch
+
     c = await setup(client, with_quiz=False)
-    branch = await make_branch("Худжанд")
+    async with SessionLocal() as db:
+        branch = (await db.execute(select(Branch).where(Branch.name == "Душанбе"))).scalar_one()
     hm = await headers(client, "mentor@donish.tj", "mentor", branch)
     res = await client.post(f"/api/v1/progress/lesson/{c['l1']['id']}/complete", headers=hm)
     assert res.status_code == 403
+
+    # ментор другого филиала курс вообще не видит
+    other = await make_branch("Худжанд")
+    h2 = await headers(client, "mentor2@donish.tj", "mentor", other)
+    res = await client.post(f"/api/v1/progress/lesson/{c['l1']['id']}/complete", headers=h2)
+    assert res.status_code == 404

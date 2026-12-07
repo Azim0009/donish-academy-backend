@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.responses import ApiError
 from app.modules.groups import service as groups
 from app.modules.groups.models import Group
-from app.modules.learning.models import CourseModule, Lesson
+from app.modules.learning.models import CourseModule, Lesson, Track
 from app.modules.live.models import LiveSession
 from app.modules.live.schemas import (
     CourseLessonOut,
@@ -28,6 +28,7 @@ async def course_lessons(db: AsyncSession, track_ids: set[uuid.UUID]) -> list[Co
     """Уроки курсов по порядку с номером в курсе: 1, 2, … 36."""
     result: list[CourseLessonOut] = []
     for track_id in track_ids:
+        track = await db.get(Track, track_id)
         modules = (
             await db.execute(
                 select(CourseModule).where(CourseModule.track_id == track_id).order_by(CourseModule.position)
@@ -38,7 +39,10 @@ async def course_lessons(db: AsyncSession, track_ids: set[uuid.UUID]) -> list[Co
             for lesson in m.lessons:
                 number += 1
                 result.append(
-                    CourseLessonOut(id=lesson.id, title=lesson.title, number=number, module_title=m.title)
+                    CourseLessonOut(
+                        id=lesson.id, title=lesson.title, number=number, module_title=m.title,
+                        track_title=track.title if track else "",
+                    )
                 )
     return result
 

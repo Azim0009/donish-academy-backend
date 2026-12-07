@@ -131,7 +131,9 @@ GROUPS = [
 async def seed_groups(db, branch: Branch) -> int:
     """4 группы курса Fullstack + AI. Демо-ментор ведёт FS-01 и FS-02, демо-ученик — в FS-01.
     Ученики филиала без группы распределяются по группам по очереди."""
-    track = (await db.execute(select(Track).where(Track.title == "Fullstack + AI"))).scalar_one()
+    track = (
+        await db.execute(select(Track).where(Track.title == "Fullstack + AI", Track.branch_id == branch.id))
+    ).scalar_one()
     mentors = list(
         (
             await db.execute(
@@ -294,7 +296,7 @@ async def main() -> None:
             await add("student", branches["Душанбе"], blocked=i in (13, 37), **people.next("student"))
 
         # --- курсы, модули и уроки ---
-        created["tracks"] = await seed_learning(db)
+        created["tracks"] = await seed_learning(db, branches["Душанбе"].id)
 
         # --- группы Душанбе ---
         created["groups"] = await seed_groups(db, branches["Душанбе"])

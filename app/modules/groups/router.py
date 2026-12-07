@@ -13,13 +13,15 @@ from fastapi import APIRouter, Depends, Query, status
 from app.core.deps import DB, CurrentUser, require_role
 from app.core.responses import ApiError, Envelope, ok
 from app.modules.groups import service as g
+from app.modules.requests import service as requests
+from app.modules.requests.schemas import GroupDeleteRequestIn
 from app.modules.groups.schemas import (
     DirectorGroupDetail,
     GroupAiIn,
     GroupAiInfo,
     GroupCreateIn,
     GroupDetail,
-    GroupFormatIn,
+    GroupUpdateIn,
     GroupOut,
     MentorDashboard,
     MyGroupOut,
@@ -53,9 +55,18 @@ async def director_group(group_id: uuid.UUID, director: Director, db: DB):
 
 
 @director_router.patch("/{group_id}", response_model=Envelope[GroupOut])
-async def director_format(group_id: uuid.UUID, data: GroupFormatIn, director: Director, db: DB):
+async def director_update(group_id: uuid.UUID, data: GroupUpdateIn, director: Director, db: DB):
+    """Название, ментор, формат. Курс не меняется."""
     group = await g.get_for_director(db, director, group_id)
-    return ok(await g.group_out(db, await g.update_format(db, director, group, data)))
+    return ok(await g.group_out(db, await g.update_group(db, director, group, data)))
+
+
+@director_router.post("/{group_id}/delete-request", response_model=Envelope[GroupOut])
+async def director_delete_request(group_id: uuid.UUID, data: GroupDeleteRequestIn, director: Director, db: DB):
+    """Удалить группу можно только с разрешения SuperAdmin и только пустую."""
+    group = await g.get_for_director(db, director, group_id)
+    await requests.request_group_delete(db, director, group, data.comment)
+    return ok(await g.group_out(db, group))
 
 
 # ---------- Ментор ----------

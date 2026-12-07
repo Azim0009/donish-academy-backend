@@ -144,9 +144,34 @@ async def test_super_admin_toggles_course_and_audit(client):
     c = await build_course(client, hd)
 
     res = await client.get("/api/v1/superadmin/tracks", headers=hs)
-    assert res.json()["data"][0]["branches"] == []
+    # курс принадлежит филиалу директора
+    assert res.json()["data"][0]["branches"] == [{"id": str(branch.id), "name": "Душанбе", "students": 0}]
     res = await client.patch(f"/api/v1/superadmin/tracks/{c['track']['id']}", json={"isActive": True}, headers=hs)
     assert res.json()["data"]["isActive"] is True
 
     logs = (await client.get("/api/v1/superadmin/audit-logs", params={"action": "ChangeStatus"}, headers=hs)).json()
     assert logs["data"][0]["description"] == "Курс «Fullstack + AI» включён"
+
+
+async def test_courses_of_other_branch_are_hidden(client):
+    """Курсы филиала 1 не видят директор и ученик филиала 2."""
+    b1 = await make_branch("Душанбе")
+    b2 = await make_branch("Худжанд")
+    hd1 = await headers(client, "director@donish.tj", "director", b1)
+    c = await build_course(client, hd1)
+    await make_user("superadmin@donish.tj", "super_admin")
+    hs = bearer((await login(client, "superadmin")).json()["data"]["accessToken"])
+    await client.patch(f"/api/v1/superadmin/tracks/{c['track']['id']}", json={"isActive": True}, headers=hs)
+
+    hd2 = await headers(client, "director2@donish.tj", "director", b2)
+    assert (await client.get(f"{D}/tracks", headers=hd2)).json()["data"] == []
+    assert (await client.get(f"{D}/tracks/{c['track']['id']}/modules", headers=hd2)).status_code == 404
+    assert (await client.get(f"{D}/lessons/{c['l1']['id']}", headers=hd2)).status_code == 404
+    # и группу по чужому курсу не открыть
+    res = await client.post("/api/v1/director/groups", json={"name": "X-01", "trackId": c["track"]["id"]}, headers=hd2)
+    assert res.status_code == 422
+
+    await make_user(None, "student", phone="+992900000002", branch=b2)
+    hst = bearer((await login(client, "900000002")).json()["data"]["accessToken"])
+    assert (await client.get("/api/v1/tracks", headers=hst)).json()["data"] == []
+    assert (await client.get(f"/api/v1/lessons/{c['l1']['id']}", headers=hst)).status_code == 404

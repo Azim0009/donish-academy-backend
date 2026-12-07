@@ -2,6 +2,7 @@
 
 /director/...   — директор наполняет курсы: модули, уроки, редактор урока
 /tracks, /lessons — ученик (и все вошедшие) смотрит включённые курсы
+/mentor/lessons  — ментор наполняет уроки курса своей группы
 /superadmin/tracks — SuperAdmin включает и выключает курсы
 """
 
@@ -9,13 +10,16 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
+from sqlalchemy import func, select
 
 from app.core.deps import DB, CurrentUser, require_role
-from app.core.responses import Envelope, ok
+from app.core.responses import ApiError, Envelope, ok
+from app.modules.groups import service as groups
 from app.modules.learning import progress as pr
 from app.modules.live import service as live
 from app.modules.learning import service as s
 from app.modules.learning.schemas import (
+    BranchStudents,
     CompleteOut,
     LessonCreateIn,
     LessonOut,
@@ -35,8 +39,11 @@ from app.modules.learning.schemas import (
     TrackOut,
 )
 from app.modules.users.models import User
+from app.modules.branches.models import Branch
+from app.modules.groups.models import Group
 
 Director = Annotated[User, Depends(require_role("director"))]
+Mentor = Annotated[User, Depends(require_role("mentor"))]
 SuperAdmin = Annotated[User, Depends(require_role("super_admin"))]
 
 # ---------- Директор ----------
@@ -44,8 +51,9 @@ director_router = APIRouter(prefix="/director", tags=["director: курсы"])
 
 
 @director_router.get("/tracks", response_model=Envelope[list[TrackOut]])
-async def director_tracks(_: Director, db: DB):
-    return ok(await s.tracks_out(db, await s.list_tracks(db, only_active=False)))
+async def director_tracks(director: Director, db: DB):
+    """Только курсы своего филиала."""
+    return ok(await s.tracks_out(db, await s.list_tracks(db, only_active=False, branch_id=director.branch_id)))
 
 
 @director_router.post("/tracks", response_model=Envelope[TrackOut], status_code=status.HTTP_201_CREATED)
@@ -54,8 +62,8 @@ async def director_create_track(data: TrackCreateIn, director: Director, db: DB)
 
 
 @director_router.get("/tracks/{track_id}/modules", response_model=Envelope[TrackModulesOut])
-async def director_modules(track_id: uuid.UUID, _: Director, db: DB):
-    track = await s.get_track(db, track_id)
+async def director_modules(track_id: uuid.UUID, director: Director, db: DB):
+    track = await s.get_track(db, track_id, branch_id=director.branch_id)
     modules = await s.list_modules(db, track.id)
     return ok(
         TrackModulesOut(track=await s.track_out(db, track), modules=[s.module_out(m) for m in modules])
@@ -66,18 +74,20 @@ async def director_modules(track_id: uuid.UUID, _: Director, db: DB):
     "/tracks/{track_id}/modules", response_model=Envelope[ModuleOut], status_code=status.HTTP_201_CREATED
 )
 async def director_create_module(track_id: uuid.UUID, data: ModuleCreateIn, director: Director, db: DB):
+    await s.get_track(db, track_id, branch_id=director.branch_id)
     return ok(s.module_out(await s.create_module(db, director, track_id, data)))
 
 
 @director_router.put("/tracks/{track_id}/modules", response_model=Envelope[None])
-async def director_reorder(track_id: uuid.UUID, data: ReorderIn, _: Director, db: DB):
+async def director_reorder(track_id: uuid.UUID, data: ReorderIn, director: Director, db: DB):
+    await s.get_track(db, track_id, branch_id=director.branch_id)
     await s.reorder_modules(db, track_id, data.order)
     return ok(None)
 
 
 @director_router.get("/modules/{module_id}/lessons", response_model=Envelope[ModuleWithTrackOut])
-async def director_module(module_id: uuid.UUID, _: Director, db: DB):
-    module = await s.get_module(db, module_id)
+async def director_module(module_id: uuid.UUID, director: Director, db: DB):
+    module = await s.get_module_in_branch(db, module_id, director.branch_id)
     track = await s.get_track(db, module.track_id)
     return ok(ModuleWithTrackOut(module=s.module_out(module), track=await s.track_out(db, track)))
 
@@ -88,21 +98,24 @@ async def director_module(module_id: uuid.UUID, _: Director, db: DB):
     status_code=status.HTTP_201_CREATED,
 )
 async def director_create_lesson(module_id: uuid.UUID, data: LessonCreateIn, director: Director, db: DB):
+    await s.get_module_in_branch(db, module_id, director.branch_id)
     return ok(s.lesson_summary(await s.create_lesson(db, director, module_id, data)))
 
 
 @director_router.get("/lessons/{lesson_id}", response_model=Envelope[LessonOut])
-async def director_lesson(lesson_id: uuid.UUID, _: Director, db: DB):
-    return ok(await s.lesson_out(db, await s.get_lesson(db, lesson_id)))
+async def director_lesson(lesson_id: uuid.UUID, director: Director, db: DB):
+    return ok(await s.lesson_out(db, await s.get_lesson_in_branch(db, lesson_id, director.branch_id)))
 
 
 @director_router.put("/lessons/{lesson_id}", response_model=Envelope[LessonOut])
 async def director_save_lesson(lesson_id: uuid.UUID, data: LessonUpdateIn, director: Director, db: DB):
+    await s.get_lesson_in_branch(db, lesson_id, director.branch_id)
     lesson = await s.update_lesson(db, director, lesson_id, data)
     return ok(await s.lesson_out(db, lesson))
 
 
-# ---------- Ученик (любой вошедший): только включённые курсы ----------
+# ---------- Ученик (любой вошедший): только включённые курсы своего филиала ----------
+# у SuperAdmin филиала нет (None) — он видит курсы всех филиалов
 student_router = APIRouter(tags=["обучение"])
 
 
@@ -124,17 +137,17 @@ async def track_with_progress(db, user: User, track) -> TrackOut:
 
 @student_router.get("/tracks", response_model=Envelope[list[TrackOut]])
 async def tracks(user: CurrentUser, db: DB):
-    return ok([await track_with_progress(db, user, t) for t in await s.list_tracks(db, only_active=True)])
+    return ok([await track_with_progress(db, user, t) for t in await s.list_tracks(db, only_active=True, branch_id=user.branch_id)])
 
 
 @student_router.get("/tracks/{track_id}", response_model=Envelope[TrackOut])
 async def track(track_id: uuid.UUID, user: CurrentUser, db: DB):
-    return ok(await track_with_progress(db, user, await s.get_track(db, track_id, only_active=True)))
+    return ok(await track_with_progress(db, user, await s.get_track(db, track_id, only_active=True, branch_id=user.branch_id)))
 
 
 @student_router.get("/tracks/{track_id}/modules", response_model=Envelope[list[ModuleOut]])
 async def modules(track_id: uuid.UUID, user: CurrentUser, db: DB):
-    track = await s.get_track(db, track_id, only_active=True)
+    track = await s.get_track(db, track_id, only_active=True, branch_id=user.branch_id)
     outs, _ = await modules_with_progress(db, user, track)
     return ok(outs)
 
@@ -143,7 +156,8 @@ async def open_lesson(db, user: User, lesson_id: uuid.UUID):
     """Урок включённого курса и не из закрытого модуля."""
     lesson = await s.get_lesson(db, lesson_id)
     module = await s.get_module(db, lesson.module_id)
-    await s.get_track(db, module.track_id, only_active=True)  # курс выключен — урока «нет»
+    # курс выключен или чужого филиала — урока «нет»
+    await s.get_track(db, module.track_id, only_active=True, branch_id=user.branch_id)
     await pr.ensure_unlocked(db, user, lesson)
     return lesson
 
@@ -187,15 +201,60 @@ async def my_progress(user: CurrentUser, db: DB):
     return ok(await pr.my_progress(db, user, track, outs, db_modules))
 
 
+# ---------- Ментор: уроки курса своей группы ----------
+mentor_router = APIRouter(prefix="/mentor", tags=["mentor: уроки"])
+
+
+async def mentor_lesson(db, mentor: User, lesson_id: uuid.UUID):
+    """Урок курса, который идёт в одной из групп ментора. Чужой курс — 403."""
+    lesson = await s.get_lesson(db, lesson_id)
+    module = await s.get_module(db, lesson.module_id)
+    if module.track_id not in {g.track_id for g in await groups.list_mentor_groups(db, mentor)}:
+        raise ApiError(403, "FORBIDDEN", "Этот курс не идёт в ваших группах")
+    return lesson
+
+
+@mentor_router.get("/lessons/{lesson_id}", response_model=Envelope[LessonOut])
+async def mentor_get_lesson(lesson_id: uuid.UUID, mentor: Mentor, db: DB):
+    return ok(await s.lesson_out(db, await mentor_lesson(db, mentor, lesson_id)))
+
+
+@mentor_router.put("/lessons/{lesson_id}", response_model=Envelope[LessonOut])
+async def mentor_save_lesson(lesson_id: uuid.UUID, data: LessonUpdateIn, mentor: Mentor, db: DB):
+    await mentor_lesson(db, mentor, lesson_id)
+    return ok(await s.lesson_out(db, await s.update_lesson(db, mentor, lesson_id, data)))
+
+
 # ---------- SuperAdmin ----------
 super_router = APIRouter(prefix="/superadmin", tags=["superadmin: курсы"])
 
 
 @super_router.get("/tracks", response_model=Envelope[list[NetworkTrackOut]])
 async def super_tracks(_: SuperAdmin, db: DB):
-    tracks = await s.tracks_out(db, await s.list_tracks(db, only_active=False))
-    # в каких филиалах идёт курс — появится вместе с группами (задача 4.4)
-    return ok([NetworkTrackOut(**t.model_dump()) for t in tracks])
+    db_tracks = await s.list_tracks(db, only_active=False, branch_id=None)
+    tracks = await s.tracks_out(db, db_tracks)
+    # у каждого курса один филиал — показываем его и сколько учеников в группах курса
+    branches = {b.id: b for b in (await db.execute(select(Branch))).scalars()}
+    students = dict(
+        (
+            await db.execute(
+                select(Group.track_id, func.count(User.id))
+                .join(User, User.group_id == Group.id)
+                .where(User.role == "student")
+                .group_by(Group.track_id)
+            )
+        ).all()
+    )
+    out = []
+    for t, row in zip(tracks, db_tracks, strict=True):
+        b = branches.get(row.branch_id)
+        out.append(
+            NetworkTrackOut(
+                **t.model_dump(),
+                branches=[BranchStudents(id=b.id, name=b.name, students=students.get(row.id, 0))] if b else [],
+            )
+        )
+    return ok(out)
 
 
 @super_router.patch("/tracks/{track_id}", response_model=Envelope[TrackOut])

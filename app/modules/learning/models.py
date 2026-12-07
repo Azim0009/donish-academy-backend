@@ -1,7 +1,8 @@
 """Обучение: направление (курс) → модули → уроки.
 
-Курсы общие для всей сети: один курс «Fullstack + AI» идёт во всех филиалах.
-SuperAdmin включает и выключает курс, директор наполняет модули и уроки.
+Курс принадлежит филиалу: курсы разных филиалов не связаны.
+Директор филиала создаёт и наполняет курс, ментор — уроки курса своей группы,
+SuperAdmin включает и выключает курс.
 """
 
 import uuid
@@ -18,6 +19,10 @@ class Track(IdMixin, TimestampMixin, Base):
 
     __tablename__ = "tracks"
 
+    # филиал курса: другие филиалы его не видят
+    branch_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("branches.id", ondelete="RESTRICT"), index=True
+    )
     title: Mapped[str] = mapped_column(String(120))
     description: Mapped[str] = mapped_column(String(500), default="")
     # иконка на фронтенде: "fullstack", "soon" ...

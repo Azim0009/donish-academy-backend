@@ -55,7 +55,10 @@ async def test_exercise_rules(client):
     _, hd, _, lesson = await setup(client)
     empty = {"type": "code", "title": "", "description": "", "criteria": [" "]}
     res = await save(client, hd, lesson, exercise=empty)
-    assert res.json()["data"]["exercise"] is None  # пустое задание = задания нет
+    ex = res.json()["data"]["exercise"]
+    assert ex["title"] == "" and ex["description"] == ""  # пустое задание = задания нет
+    mods = (await client.get(f"{D}/modules/{lesson['moduleId']}/lessons", headers=hd)).json()["data"]
+    assert mods["module"]["lessons"][0]["hasExercise"] is False
 
     half = {"type": "code", "title": "Кнопка", "description": ""}
     res = await save(client, hd, lesson, exercise=half)

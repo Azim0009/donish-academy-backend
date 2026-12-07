@@ -28,6 +28,8 @@ class GroupOut(CamelModel):
     # работы на проверке — этап 5
     pending_reviews: int = 0
     start_date: date
+    # директор отправил запрос на удаление — ждёт решения SuperAdmin
+    delete_requested: bool = False
 
 
 class GroupMember(CamelModel):
@@ -119,12 +121,24 @@ class GroupCreateIn(CamelModel):
     format_ok = field_validator("format")(_check_format)
 
 
-class GroupFormatIn(CamelModel):
-    format: str
+class GroupUpdateIn(CamelModel):
+    """Что директор может поменять у группы: название, ментора, формат.
+
+    Курс не меняется: прогресс учеников привязан к урокам курса.
+    Поле не прислали — оно не меняется.
+    """
+
+    name: str | None = Field(None, min_length=2, max_length=60)
+    mentor_id: uuid.UUID | None = None
+    format: str | None = None
     room: str | None = Field(None, max_length=150)
 
-    no_html = field_validator("room")(check_no_html)
-    format_ok = field_validator("format")(_check_format)
+    no_html = field_validator("name", "room")(check_no_html)
+
+    @field_validator("format")
+    @classmethod
+    def format_ok(cls, value: str | None) -> str | None:
+        return None if value is None else _check_format(value)
 
 
 class GroupAiIn(CamelModel):

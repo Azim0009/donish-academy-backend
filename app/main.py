@@ -24,8 +24,10 @@ from app.modules.groups.router import director_router as director_groups_router
 from app.modules.groups.router import mentor_router as mentor_groups_router
 from app.modules.groups.router import student_router as groups_student_router
 from app.modules.learning.router import director_router as director_learning_router
+from app.modules.learning.router import mentor_router as mentor_learning_router
 from app.modules.live.router import mentor_router as mentor_live_router
 from app.modules.live.router import student_router as live_student_router
+from app.modules.requests.router import super_router as super_requests_router
 from app.modules.learning.router import student_router as learning_router
 from app.modules.learning.router import super_router as super_learning_router
 from app.modules.users.manage_router import director_router as director_users_router
@@ -41,7 +43,7 @@ async def lifespan(_: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title=settings.app_name, version="0.4.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.4.1", lifespan=lifespan)
 
 # CORS: фронтенд с этих адресов может обращаться к API (с cookie)
 app.add_middleware(
@@ -76,6 +78,8 @@ api.include_router(mentor_groups_router)
 api.include_router(groups_student_router)
 api.include_router(mentor_live_router)
 api.include_router(live_student_router)
+api.include_router(mentor_learning_router)
+api.include_router(super_requests_router)
 app.include_router(api)
 
 # открытые файлы (фото филиала). Паспорта лежат в private/ и сюда не попадают

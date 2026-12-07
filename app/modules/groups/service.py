@@ -12,12 +12,13 @@ from app.modules.audit import service as audit
 from app.modules.groups.models import Group
 from app.modules.groups.schemas import (
     GroupCreateIn,
-    GroupFormatIn,
+    GroupUpdateIn,
     GroupMember,
     GroupOut,
     ModuleProgress,
 )
 from app.modules.learning.models import CourseModule, LessonProgress, Track
+from app.modules.requests.service import pending_group_deletes
 from app.modules.users.models import User
 
 
@@ -125,6 +126,7 @@ async def groups_out(db: AsyncSession, groups: list[Group]) -> list[GroupOut]:
         ).scalars()
     }
     stats = {tid: await track_stats(db, tid, [m.id for m in members]) for tid in tracks}
+    delete_requested = await pending_group_deletes(db, [g.id for g in groups])
     result = []
     for g in groups:
         mine = [m for m in members if m.group_id == g.id]
@@ -148,6 +150,7 @@ async def groups_out(db: AsyncSession, groups: list[Group]) -> list[GroupOut]:
                 capacity=g.capacity,
                 avg_progress=avg,
                 start_date=g.start_date,
+                delete_requested=g.id in delete_requested,
             )
         )
     return result
@@ -221,9 +224,12 @@ async def _check_mentor(db: AsyncSession, director: User, mentor_id: uuid.UUID |
         raise ApiError(422, "VALIDATION_ERROR", message, {"mentorId": message})
 
 
-async def _default_track(db: AsyncSession) -> Track:
+async def _default_track(db: AsyncSession, branch_id: uuid.UUID) -> Track:
     track = await db.scalar(
-        select(Track).where(Track.is_active.is_(True)).order_by(Track.created_at).limit(1)
+        select(Track)
+        .where(Track.is_active.is_(True), Track.branch_id == branch_id)
+        .order_by(Track.created_at)
+        .limit(1)
     )
     if track is None:
         raise ApiError(422, "VALIDATION_ERROR", "Нет включённого курса для группы")
@@ -235,10 +241,11 @@ async def create_group(db: AsyncSession, director: User, data: GroupCreateIn) ->
     await _check_mentor(db, director, data.mentor_id)
     if data.track_id:
         track = await db.get(Track, data.track_id)
-        if track is None or not track.is_active:
+        # только включённый курс своего филиала
+        if track is None or not track.is_active or track.branch_id != director.branch_id:
             raise ApiError(422, "VALIDATION_ERROR", "Этот курс выключен или не найден")
     else:
-        track = await _default_track(db)
+        track = await _default_track(db, director.branch_id)
     group = Group(
         branch_id=director.branch_id,
         track_id=track.id,
@@ -262,13 +269,25 @@ async def create_group(db: AsyncSession, director: User, data: GroupCreateIn) ->
     return group
 
 
-async def update_format(db: AsyncSession, director: User, group: Group, data: GroupFormatIn) -> Group:
-    group.room = _room(data.format, data.room)
-    group.format = data.format
-    audit.record(
-        db, director, "Update", "Group", f"Группа {group.name}: формат {data.format}",
-        branch=director.branch, entity_id=group.id,
-    )
+async def update_group(db: AsyncSession, director: User, group: Group, data: GroupUpdateIn) -> Group:
+    """Название, ментор, формат. Курс группы не меняется."""
+    changes = []
+    if data.name is not None and data.name != group.name:
+        changes.append(f"название «{group.name}» → «{data.name}»")
+        group.name = data.name
+    if data.mentor_id is not None and data.mentor_id != group.mentor_id:
+        await _check_mentor(db, director, data.mentor_id)
+        group.mentor_id = data.mentor_id
+        changes.append("новый ментор")
+    if data.format is not None:
+        group.room = _room(data.format, data.room)
+        group.format = data.format
+        changes.append(f"формат {data.format}")
+    if changes:
+        audit.record(
+            db, director, "Update", "Group", f"Группа {group.name}: " + ", ".join(changes),
+            branch=director.branch, entity_id=group.id,
+        )
     await db.commit()
     await db.refresh(group)
     return group

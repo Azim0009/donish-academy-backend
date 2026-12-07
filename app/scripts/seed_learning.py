@@ -4,6 +4,8 @@
 Плюс 6 курсов «скоро» без уроков (выключены).
 """
 
+import uuid
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,12 +80,16 @@ def quiz(n: int) -> list[dict]:
     ]
 
 
-async def seed_learning(db: AsyncSession) -> int:
-    """Создаёт курсы, которых ещё нет. Возвращает, сколько курсов создано."""
+async def seed_learning(db: AsyncSession, branch_id: uuid.UUID) -> int:
+    """Курсы филиала (Душанбе), которых ещё нет. Возвращает, сколько курсов создано."""
     created = 0
-    exists = (await db.execute(select(Track).where(Track.title == "Fullstack + AI"))).scalar_one_or_none()
+    mine = (Track.branch_id == branch_id,)
+    exists = (
+        await db.execute(select(Track).where(Track.title == "Fullstack + AI", *mine))
+    ).scalar_one_or_none()
     if exists is None:
         track = Track(
+            branch_id=branch_id,
             title="Fullstack + AI",
             description="3 месяца онлайн с ментором: frontend, backend и собственный проект с AI",
             icon="fullstack",
@@ -125,9 +131,9 @@ async def seed_learning(db: AsyncSession) -> int:
         created += 1
 
     for title, description, stack in COMING:
-        if (await db.execute(select(Track.id).where(Track.title == title))).first():
+        if (await db.execute(select(Track.id).where(Track.title == title, *mine))).first():
             continue
-        db.add(Track(title=title, description=description, icon="soon", is_active=False, stack=stack))
+        db.add(Track(branch_id=branch_id, title=title, description=description, icon="soon", is_active=False, stack=stack))
         created += 1
     await db.flush()
     return created

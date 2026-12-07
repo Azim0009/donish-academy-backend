@@ -149,12 +149,13 @@ def track_progress(modules: list[ModuleOut]) -> TrackProgress:
 
 
 async def my_track(db: AsyncSession, user: User) -> Track | None:
-    """Курс ученика: курс его группы. Нет группы — первый включённый курс с модулями."""
+    """Курс ученика: курс его группы. Нет группы — первый включённый курс его филиала с модулями."""
     if user.group is not None:
         return await db.get(Track, user.group.track_id)
-    tracks = (
-        await db.execute(select(Track).where(Track.is_active.is_(True)).order_by(Track.created_at))
-    ).scalars()
+    query = select(Track).where(Track.is_active.is_(True)).order_by(Track.created_at)
+    if user.branch_id is not None:
+        query = query.where(Track.branch_id == user.branch_id)
+    tracks = (await db.execute(query)).scalars()
     for track in tracks:
         if await db.scalar(select(CourseModule.id).where(CourseModule.track_id == track.id).limit(1)):
             return track

@@ -100,7 +100,7 @@ class LessonOut(CamelModel):
     duration_minutes: int
     xp_reward: int
     status: str = "not_started"
-    exercise: ExerciseData | None
+    exercise: ExerciseData
     quiz: list[QuizQuestion]
     next_lesson_id: uuid.UUID | None
 

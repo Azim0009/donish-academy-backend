@@ -86,3 +86,4 @@ class CourseLessonOut(CamelModel):
     title: str
     number: int
     module_title: str
+    track_title: str = ""
