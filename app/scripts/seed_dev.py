@@ -11,7 +11,8 @@
 
 Повторный запуск ничего не ломает и не удаляет: кто уже есть — пропускается.
 Имена всегда одни и те же (random с фиксированным seed), поэтому повтор не плодит дубли.
-Группы, курсы и оплаты добавятся на своих этапах.
+- курс «Fullstack + AI» (3 модуля, 36 уроков) и 6 курсов «скоро».
+Группы и оплаты добавятся на своих этапах.
 """
 
 import asyncio
@@ -24,6 +25,7 @@ from app.core.config import settings
 from app.core.database import SessionLocal, engine
 from app.core.security import hash_password
 from app.modules.branches.models import Branch
+from app.scripts.seed_learning import seed_learning
 from app.modules.users import repository as users_repo
 from app.modules.users.models import User, UserRole
 
@@ -194,10 +196,14 @@ async def main() -> None:
         for i in range(46):
             await add("student", branches["Душанбе"], blocked=i in (13, 37), **people.next("student"))
 
+        # --- курсы, модули и уроки ---
+        created["tracks"] = await seed_learning(db)
+
         await db.commit()
     await engine.dispose()
     print(
-        f"Готово: филиалов создано {created['branches']}, людей создано {created['users']}. "
+        f"Готово: филиалов создано {created['branches']}, людей создано {created['users']}, "
+        f"курсов создано {created['tracks']}. "
         f"Пароль у всех — {PASSWORD}"
     )
 

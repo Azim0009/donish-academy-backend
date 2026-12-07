@@ -35,7 +35,8 @@ class UserOut(CamelModel):
     is_blocked: bool
     roles: list[str]
     denied_sections: list[str]
-    branch_features: list[str] = []
+    # функции филиала; None — всё включено (пустой список значил бы «всё выключено»)
+    branch_features: list[str] | None = None
 
 
 def to_user_out(user: User) -> UserOut:
@@ -55,6 +56,7 @@ def to_user_out(user: User) -> UserOut:
         is_blocked=user.is_blocked,
         roles=user.all_roles,
         denied_sections=user.denied_sections or [],
+        branch_features=user.branch.features if user.branch else None,
     )
 
 

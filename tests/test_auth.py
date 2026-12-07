@@ -223,3 +223,22 @@ async def test_change_password_logs_out_other_devices(client):
     assert (await client.get(f"{API}/users/me", headers=bearer(other_device))).status_code == 401
     assert (await client.get(f"{API}/users/me", headers=bearer(new_token))).status_code == 200
     assert (await login(client, "director", "newpass123")).status_code == 200
+
+
+async def test_me_branch_features(client):
+    """Функции филиала: не заданы → null (всё включено), заданы → список."""
+    from app.core.database import SessionLocal
+    from app.modules.branches.models import Branch
+
+    branch = await make_branch()
+    await make_user("director@donish.tj", "director", branch=branch)
+    token = (await login(client, "director")).json()["data"]["accessToken"]
+    me = (await client.get("/api/v1/users/me", headers=bearer(token))).json()["data"]
+    assert me["branchFeatures"] is None
+
+    async with SessionLocal() as db:
+        b = await db.get(Branch, branch.id)
+        b.features = ["courses", "groups"]
+        await db.commit()
+    me = (await client.get("/api/v1/users/me", headers=bearer(token))).json()["data"]
+    assert me["branchFeatures"] == ["courses", "groups"]

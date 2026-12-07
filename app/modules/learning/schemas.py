@@ -1,0 +1,181 @@
+"""Схемы обучения — как Track, TrackModule, Lesson в models.ts фронтенда."""
+
+import re
+import uuid
+
+from pydantic import Field, field_validator
+
+from app.core.responses import CamelModel
+from app.modules.users.schemas import check_no_html
+
+URL_RE = re.compile(r"^https?://\S+$")
+
+
+# ---------- Части урока ----------
+class CodeFiles(CamelModel):
+    html: str = ""
+    css: str = ""
+    js: str = ""
+
+
+class ExerciseData(CamelModel):
+    """Домашнее задание урока. Подробные правила (типы, проверка) — в задаче 4.2."""
+
+    id: str | None = None
+    type: str = Field("code", pattern="^(code|design_upload|terminal|quiz_only)$")
+    title: str = Field("", max_length=150)
+    description: str = Field("", max_length=5000)
+    criteria: list[str] = []
+    starter_code: CodeFiles = CodeFiles()
+    solution_code: CodeFiles | None = None
+
+
+class QuizQuestion(CamelModel):
+    id: str | None = None
+    type: str = Field("single_choice", pattern="^(single_choice|multiple_choice|short_answer)$")
+    question: str = Field("", max_length=1000)
+    options: list[str] = []
+    correct_answer_index: int | None = None
+
+
+# ---------- Ответы ----------
+class TrackProgress(CamelModel):
+    completed_modules: int
+    total_modules: int
+    percent: int
+
+
+class TrackOut(CamelModel):
+    id: uuid.UUID
+    title: str
+    description: str
+    icon: str
+    is_active: bool
+    modules_count: int
+    lessons_count: int
+    # ученики курса появятся вместе с группами (задача 4.4)
+    students_count: int = 0
+    stack: list[str]
+    # прогресс ученика — задача 4.3
+    progress: TrackProgress | None = None
+
+
+class LessonSummary(CamelModel):
+    id: uuid.UUID
+    title: str
+    order: int
+    duration_minutes: int
+    status: str = "not_started"
+    has_video: bool
+    has_exercise: bool
+    quiz_count: int
+
+
+class ModuleOut(CamelModel):
+    id: uuid.UUID
+    track_id: uuid.UUID
+    title: str
+    description: str
+    order: int
+    is_locked: bool = False
+    status: str = "in_progress"
+    lessons_count: int
+    completed_lessons: int = 0
+    lessons: list[LessonSummary]
+
+
+class LessonOut(CamelModel):
+    id: uuid.UUID
+    module_id: uuid.UUID
+    module_title: str
+    track_id: uuid.UUID
+    title: str
+    order: int
+    theory_content: str
+    video_url: str
+    # запись и онлайн-урок группы — задача 4.5
+    recording_url: str = ""
+    live_session: dict | None = None
+    example_code: CodeFiles
+    duration_minutes: int
+    xp_reward: int
+    status: str = "not_started"
+    exercise: ExerciseData | None
+    quiz: list[QuizQuestion]
+    next_lesson_id: uuid.UUID | None
+
+
+class TrackModulesOut(CamelModel):
+    track: TrackOut
+    modules: list[ModuleOut]
+
+
+class ModuleWithTrackOut(CamelModel):
+    module: ModuleOut
+    track: TrackOut
+
+
+class BranchStudents(CamelModel):
+    id: uuid.UUID
+    name: str
+    students: int
+
+
+class NetworkTrackOut(TrackOut):
+    """Курс в разделе SuperAdmin: в каких филиалах идёт (заполнится с группами)."""
+
+    branches: list[BranchStudents] = []
+
+
+# ---------- Запросы ----------
+class TrackCreateIn(CamelModel):
+    title: str = Field(min_length=2, max_length=120)
+    description: str = Field("", max_length=500)
+
+    no_html = field_validator("title", "description")(check_no_html)
+
+
+class TrackActiveIn(CamelModel):
+    is_active: bool
+
+
+class ModuleCreateIn(CamelModel):
+    title: str = Field(min_length=2, max_length=150)
+    description: str = Field("", max_length=500)
+
+    no_html = field_validator("title", "description")(check_no_html)
+
+
+class ReorderIn(CamelModel):
+    """Новый порядок модулей: список id сверху вниз."""
+
+    order: list[uuid.UUID] = Field(min_length=1)
+
+
+class LessonCreateIn(CamelModel):
+    title: str = Field(min_length=2, max_length=150)
+    duration_minutes: int = Field(120, ge=10, le=600)
+
+    no_html = field_validator("title")(check_no_html)
+
+
+class LessonUpdateIn(CamelModel):
+    """PUT /director/lessons/{id}. Фронтенд шлёт весь урок — берём только то, что можно менять."""
+
+    title: str = Field(min_length=2, max_length=150)
+    duration_minutes: int = Field(120, ge=10, le=600)
+    theory_content: str = Field("", max_length=50_000)
+    video_url: str = ""
+    example_code: CodeFiles = CodeFiles()
+    exercise: ExerciseData | None = None
+    quiz: list[QuizQuestion] = Field(default_factory=list, max_length=50)
+
+    no_html = field_validator("title")(check_no_html)
+
+    @field_validator("video_url")
+    @classmethod
+    def check_url(cls, value: str) -> str:
+        value = value.strip()
+        if value and not URL_RE.match(value):
+            raise ValueError("Ссылка должна начинаться с http:// или https://")
+        return value

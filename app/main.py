@@ -20,6 +20,9 @@ from app.core.redis import redis
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
 from app.modules.branches.router import router as branches_router
+from app.modules.learning.router import director_router as director_learning_router
+from app.modules.learning.router import student_router as learning_router
+from app.modules.learning.router import super_router as super_learning_router
 from app.modules.users.manage_router import director_router as director_users_router
 from app.modules.users.manage_router import super_router as super_users_router
 from app.modules.users.router import router as users_router
@@ -33,7 +36,7 @@ async def lifespan(_: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title=settings.app_name, version="0.3.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.4.0", lifespan=lifespan)
 
 # CORS: фронтенд с этих адресов может обращаться к API (с cookie)
 app.add_middleware(
@@ -60,6 +63,9 @@ api.include_router(branches_router)
 api.include_router(director_users_router)
 api.include_router(super_users_router)
 api.include_router(audit_router)
+api.include_router(director_learning_router)
+api.include_router(learning_router)
+api.include_router(super_learning_router)
 app.include_router(api)
 
 # открытые файлы (фото филиала). Паспорта лежат в private/ и сюда не попадают
