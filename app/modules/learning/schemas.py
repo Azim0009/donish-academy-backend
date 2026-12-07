@@ -179,3 +179,18 @@ class LessonUpdateIn(CamelModel):
         if value and not URL_RE.match(value):
             raise ValueError("Ссылка должна начинаться с http:// или https://")
         return value
+
+
+# ---------- Проверка теста (задача 4.2) ----------
+class QuizAnswersIn(CamelModel):
+    """Ответы ученика: { "id вопроса": номер выбранного варианта }."""
+
+    answers: dict[str, int]
+
+
+class QuizResultOut(CamelModel):
+    score: int
+    total: int
+    passed: bool
+    # правильные ответы показываем только ПОСЛЕ проверки
+    correct: dict[str, int]

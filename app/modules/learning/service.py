@@ -18,6 +18,7 @@ from app.modules.learning.schemas import (
     ModuleCreateIn,
     ModuleOut,
     QuizQuestion,
+    QuizResultOut,
     TrackCreateIn,
     TrackOut,
 )
@@ -215,17 +216,96 @@ async def create_lesson(db: AsyncSession, actor: User, module_id: uuid.UUID, dat
     return lesson
 
 
+# ---------- Задания и тесты (задача 4.2) ----------
+# тест считается сданным, если правильных ответов не меньше 60 %
+QUIZ_PASS_SHARE = 0.6
+
+
+def _bad(field: str, message: str) -> ApiError:
+    return ApiError(422, "VALIDATION_ERROR", message, {field: message})
+
+
+def clean_exercise(exercise: ExerciseData | None) -> dict | None:
+    """Пустое задание = задания нет. Начатое задание должно быть заполнено."""
+    if exercise is None:
+        return None
+    exercise.criteria = [c.strip() for c in exercise.criteria if c.strip()]
+    if not exercise.title.strip() and not exercise.description.strip() and not exercise.criteria:
+        return None
+    if len(exercise.title.strip()) < 2:
+        raise _bad("exercise.title", "Задание: введите название")
+    if not exercise.description.strip():
+        raise _bad("exercise.description", "Задание: опишите, что нужно сделать")
+    return exercise.model_dump(exclude={"id"})
+
+
+def clean_quiz(quiz: list[QuizQuestion]) -> list[dict]:
+    """Каждый вопрос: есть текст, минимум 2 варианта, отмечен правильный.
+
+    Пустые варианты убираем (в редакторе их 4, не все обязательны)
+    и пересчитываем номер правильного ответа.
+    """
+    result = []
+    for n, q in enumerate(quiz, start=1):
+        field = f"quiz.{n - 1}"
+        if q.type != "single_choice":
+            raise _bad(field, f"Вопрос {n}: пока поддерживается только выбор одного ответа")
+        if not q.question.strip():
+            raise _bad(field, f"Вопрос {n}: введите текст вопроса")
+        idx = q.correct_answer_index
+        if idx is None or not 0 <= idx < len(q.options) or not q.options[idx].strip():
+            raise _bad(field, f"Вопрос {n}: отметьте правильный ответ")
+        options, correct = [], 0
+        for i, option in enumerate(q.options):
+            if option.strip():
+                if i == idx:
+                    correct = len(options)
+                options.append(option.strip())
+        if len(options) < 2:
+            raise _bad(field, f"Вопрос {n}: нужно минимум 2 варианта ответа")
+        if len(set(options)) != len(options):
+            raise _bad(field, f"Вопрос {n}: варианты ответа повторяются")
+        result.append(
+            {
+                "id": q.id or uuid.uuid4().hex,
+                "type": q.type,
+                "question": q.question.strip(),
+                "options": options,
+                "correct_answer_index": correct,
+            }
+        )
+    return result
+
+
+def check_quiz(lesson: Lesson, answers: dict[str, int]) -> QuizResultOut:
+    """Проверка теста на сервере: ученик не может подсмотреть ответы заранее."""
+    quiz = lesson.quiz or []
+    if not quiz:
+        raise ApiError(422, "VALIDATION_ERROR", "В этом уроке нет теста")
+    correct = {q["id"]: q["correct_answer_index"] for q in quiz}
+    if set(answers) != set(correct):
+        raise ApiError(422, "VALIDATION_ERROR", "Ответьте на все вопросы теста")
+    score = sum(1 for qid, right in correct.items() if answers[qid] == right)
+    return QuizResultOut(
+        score=score,
+        total=len(quiz),
+        passed=score / len(quiz) >= QUIZ_PASS_SHARE,
+        correct=correct,
+    )
+
+
 async def update_lesson(db: AsyncSession, actor: User, lesson_id: uuid.UUID, data: LessonUpdateIn) -> Lesson:
     lesson = await get_lesson(db, lesson_id)
+    # сначала проверяем задание и тест — если ошибка, урок не меняется
+    exercise = clean_exercise(data.exercise)
+    quiz = clean_quiz(data.quiz)
     lesson.title = data.title
     lesson.duration_minutes = data.duration_minutes
     lesson.theory_content = data.theory_content
     lesson.video_url = data.video_url
     lesson.example_code = data.example_code.model_dump()
-    lesson.exercise = data.exercise.model_dump(exclude={"id"}) if data.exercise else None
-    lesson.quiz = [
-        {**q.model_dump(), "id": q.id or uuid.uuid4().hex} for q in data.quiz
-    ]
+    lesson.exercise = exercise
+    lesson.quiz = quiz
     audit.record(db, actor, "Update", "Lesson", f"Изменён урок «{lesson.title}»", branch=actor.branch, entity_id=lesson.id)
     await db.commit()
     await db.refresh(lesson)

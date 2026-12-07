@@ -22,6 +22,8 @@ from app.modules.learning.schemas import (
     ModuleOut,
     ModuleWithTrackOut,
     NetworkTrackOut,
+    QuizAnswersIn,
+    QuizResultOut,
     ReorderIn,
     TrackActiveIn,
     TrackCreateIn,
@@ -122,10 +124,20 @@ async def lesson(lesson_id: uuid.UUID, _: CurrentUser, db: DB):
     module = await s.get_module(db, lesson.module_id)
     await s.get_track(db, module.track_id, only_active=True)  # курс выключен — урока «нет»
     out = await s.lesson_out(db, lesson)
-    # готовое решение задания ученику не показываем
+    # ни готовое решение, ни правильные ответы теста ученику заранее не отдаём
     if out.exercise:
         out.exercise.solution_code = None
+    for q in out.quiz:
+        q.correct_answer_index = None
     return ok(out)
+
+
+@student_router.post("/lessons/{lesson_id}/quiz", response_model=Envelope[QuizResultOut])
+async def check_quiz(lesson_id: uuid.UUID, data: QuizAnswersIn, _: CurrentUser, db: DB):
+    lesson = await s.get_lesson(db, lesson_id)
+    module = await s.get_module(db, lesson.module_id)
+    await s.get_track(db, module.track_id, only_active=True)
+    return ok(s.check_quiz(lesson, data.answers))
 
 
 # ---------- SuperAdmin ----------
