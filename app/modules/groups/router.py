@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.core.deps import DB, CurrentUser, require_role
 from app.core.responses import ApiError, Envelope, ok
+from app.modules.assessment import service as a
 from app.modules.groups import service as g
 from app.modules.requests import service as requests
 from app.modules.requests.schemas import GroupDeleteRequestIn
@@ -78,12 +79,15 @@ async def mentor_dashboard(mentor: Mentor, db: DB):
     groups = await g.list_mentor_groups(db, mentor)
     outs = await g.groups_out(db, groups)
     members = [m for group in groups for m in await g.member_rows(db, group)]
+    pending = await a.mentor_submissions(db, [x.id for x in groups], "pending")
     return ok(
         MentorDashboard(
             groups_count=len(groups),
             students_count=len(members),
             avg_progress=round(sum(m.progress for m in members) / len(members)) if members else 0,
             groups=outs,
+            pending_count=len(pending),
+            pending=await a.submissions_out(db, pending[:5]),
             # отстающие: самый маленький прогресс (заблокированных не показываем)
             lagging=sorted((m for m in members if not m.is_blocked), key=lambda m: m.progress)[:5],
         )
@@ -124,7 +128,14 @@ async def mentor_student(student_id: uuid.UUID, mentor: Mentor, db: DB):
     rows = await g.student_progress_rows(db, student)
     item = to_list_item(student)
     item.progress = st.percent(student.id)
-    return ok(StudentDetail(student=item, modules=st.by_module(student.id, rows)))
+    subs = await a.mentor_submissions(db, [group.id])
+    return ok(
+        StudentDetail(
+            student=item,
+            modules=st.by_module(student.id, rows),
+            submissions=await a.submissions_out(db, [x for x in subs if x.user_id == student.id]),
+        )
+    )
 
 
 # ---------- Ученик ----------

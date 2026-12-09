@@ -10,6 +10,7 @@ from app.modules.groups.models import Group
 from app.modules.learning.models import CourseModule, Lesson, LessonProgress, Track
 from app.modules.live.models import LiveSession
 from app.modules.requests.models import CrossRequest
+from app.modules.assessment.models import ExtraExam, Submission, WeekScore
 from app.modules.users.models import User, UserRole
 
 __all__ = [
@@ -18,6 +19,9 @@ __all__ = [
     "Branch",
     "CourseModule",
     "CrossRequest",
+    "ExtraExam",
+    "Submission",
+    "WeekScore",
     "Group",
     "Lesson",
     "LessonProgress",

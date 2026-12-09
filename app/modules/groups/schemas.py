@@ -6,6 +6,7 @@ from datetime import date, datetime
 from pydantic import Field, field_validator
 
 from app.core.responses import CamelModel
+from app.modules.assessment.schemas import SubmissionOut
 from app.modules.users.schemas import UserListItem, check_no_html
 
 
@@ -68,11 +69,11 @@ class MyGroupOut(CamelModel):
 class MentorDashboard(CamelModel):
     groups_count: int
     students_count: int
-    # работы на проверке — этап 5
+    # работы на проверке
     pending_count: int = 0
     avg_progress: int
     groups: list[GroupOut]
-    pending: list[dict] = []
+    pending: list[SubmissionOut] = []
     lagging: list[GroupMember]
 
 
@@ -87,8 +88,8 @@ class ModuleProgress(CamelModel):
 class StudentDetail(CamelModel):
     student: UserListItem
     modules: list[ModuleProgress]
-    # работы ученика — этап 5
-    submissions: list[dict] = []
+    # работы ученика
+    submissions: list[SubmissionOut] = []
 
 
 class GroupAiInfo(CamelModel):

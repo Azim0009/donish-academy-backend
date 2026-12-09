@@ -18,6 +18,7 @@ from app.modules.groups.schemas import (
     ModuleProgress,
 )
 from app.modules.learning.models import CourseModule, LessonProgress, Track
+from app.modules.assessment.service import pending_by_group
 from app.modules.requests.service import pending_group_deletes
 from app.modules.users.models import User
 
@@ -127,6 +128,7 @@ async def groups_out(db: AsyncSession, groups: list[Group]) -> list[GroupOut]:
     }
     stats = {tid: await track_stats(db, tid, [m.id for m in members]) for tid in tracks}
     delete_requested = await pending_group_deletes(db, [g.id for g in groups])
+    pending = await pending_by_group(db, [g.id for g in groups])
     result = []
     for g in groups:
         mine = [m for m in members if m.group_id == g.id]
@@ -151,6 +153,7 @@ async def groups_out(db: AsyncSession, groups: list[Group]) -> list[GroupOut]:
                 avg_progress=avg,
                 start_date=g.start_date,
                 delete_requested=g.id in delete_requested,
+                pending_reviews=pending.get(g.id, 0),
             )
         )
     return result

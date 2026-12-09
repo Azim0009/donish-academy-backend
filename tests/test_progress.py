@@ -21,7 +21,7 @@ async def setup(client, *, with_quiz=True):
     await make_user("superadmin@donish.tj", "super_admin")
     hs = bearer((await login(client, "superadmin")).json()["data"]["accessToken"])
     await client.patch(f"/api/v1/superadmin/tracks/{c['track']['id']}", json={"isActive": True}, headers=hs)
-    await make_user(None, "student", phone="+992900000001", branch=branch)
+    c["student"] = await make_user(None, "student", phone="+992900000001", branch=branch)
     c["hst"] = bearer((await login(client, "900000001")).json()["data"]["accessToken"])
     return c
 
