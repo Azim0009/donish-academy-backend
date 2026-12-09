@@ -34,6 +34,8 @@ from app.modules.payments.router import admin_router, files_router
 from app.modules.leads.router import router as leads_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.tasks.router import router as tasks_router
+from app.modules.accounting.router import accountant_router
+from app.modules.accounting.router import director_router as director_accounting_router
 from app.modules.learning.router import student_router as learning_router
 from app.modules.learning.router import super_router as super_learning_router
 from app.modules.users.manage_router import director_router as director_users_router
@@ -49,7 +51,7 @@ async def lifespan(_: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title=settings.app_name, version="0.7.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.8.0", lifespan=lifespan)
 
 # CORS: фронтенд с этих адресов может обращаться к API (с cookie)
 app.add_middleware(
@@ -93,6 +95,8 @@ api.include_router(files_router)
 api.include_router(notifications_router)
 api.include_router(tasks_router)
 api.include_router(leads_router)
+api.include_router(accountant_router)
+api.include_router(director_accounting_router)
 app.include_router(api)
 
 # открытые файлы (фото филиала). Паспорта лежат в private/ и сюда не попадают

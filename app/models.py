@@ -15,6 +15,7 @@ from app.modules.payments.models import Payment
 from app.modules.leads.models import Lead, LeadNote
 from app.modules.notifications.models import Notification
 from app.modules.tasks.models import Task, TaskComment
+from app.modules.accounting.models import AccountantReport, ExpenseEntry, InventoryCheck, InventoryItem
 from app.modules.users.models import User, UserRole
 
 __all__ = [
@@ -29,6 +30,10 @@ __all__ = [
     "LeadNote",
     "Notification",
     "Task",
+    "AccountantReport",
+    "ExpenseEntry",
+    "InventoryCheck",
+    "InventoryItem",
     "TaskComment",
     "Submission",
     "WeekScore",
