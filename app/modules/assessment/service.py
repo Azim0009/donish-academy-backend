@@ -20,6 +20,7 @@ from app.modules.assessment.schemas import (
     WeekScoreOut,
 )
 from app.modules.audit import service as audit
+from app.modules.notifications.service import notify
 from app.modules.groups.models import Group
 from app.modules.learning.models import CourseModule, Lesson, Track
 from app.modules.users.models import User
@@ -129,6 +130,13 @@ async def review(db: AsyncSession, mentor: User, sub: Submission, status: str, f
     sub.feedback = feedback.strip() or None
     sub.reviewed_by_id = mentor.id
     sub.reviewed_at = datetime.now(UTC)
+    lesson = await db.get(Lesson, sub.lesson_id)
+    if status == "passed":
+        notify(db, sub.user_id, "Задание принято", f"{mentor.name}: «{lesson.title}» — принято",
+               kind="success", link=f"/student/lessons/{lesson.id}")
+    else:
+        notify(db, sub.user_id, "Задание нужно исправить", f"{mentor.name}: {sub.feedback}",
+               kind="warning", link=f"/student/lessons/{lesson.id}")
     await db.commit()
     await db.refresh(sub)
     return sub

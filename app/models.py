@@ -12,6 +12,9 @@ from app.modules.live.models import LiveSession
 from app.modules.requests.models import CrossRequest
 from app.modules.assessment.models import ExtraExam, Submission, WeekScore
 from app.modules.payments.models import Payment
+from app.modules.leads.models import Lead, LeadNote
+from app.modules.notifications.models import Notification
+from app.modules.tasks.models import Task, TaskComment
 from app.modules.users.models import User, UserRole
 
 __all__ = [
@@ -22,6 +25,11 @@ __all__ = [
     "CrossRequest",
     "ExtraExam",
     "Payment",
+    "Lead",
+    "LeadNote",
+    "Notification",
+    "Task",
+    "TaskComment",
     "Submission",
     "WeekScore",
     "Group",

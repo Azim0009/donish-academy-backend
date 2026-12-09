@@ -3,7 +3,7 @@
 /administrator/dashboard        — главная: ученики, группы, свободные места, занятия сегодня
 /administrator/students         — ученики филиала, запись нового ученика
 /administrator/students/{id}/password — новый пароль ученику
-/administrator/won-leads        — записались через продажи (заявки — этап 7, пока пусто)
+/administrator/won-leads        — записались через продажи, аккаунта ещё нет
 /administrator/payments         — оплаты за месяц и приём оплаты
 /files-private/...              — фото чека по временной ссылке
 """
@@ -20,6 +20,8 @@ from app.core import storage
 from app.core.deps import DB, require_role
 from app.core.responses import ApiError, Envelope, ok
 from app.modules.groups import service as groups
+from app.modules.leads import service as leads
+from app.modules.leads.schemas import LeadOut
 from app.modules.payments import service as pay
 from app.modules.payments.schemas import (
     AdministratorDashboard,
@@ -103,11 +105,21 @@ async def students(
 
 @admin_router.post("/students", response_model=Envelope[UserListItem], status_code=status.HTTP_201_CREATED)
 async def create_student(data: StudentCreateIn, admin: Administrator, db: DB):
-    pay.branch_of(admin)
+    branch = pay.branch_of(admin)
+    lead = None
+    if data.lead_id:
+        try:
+            lead = await leads.get(db, admin, uuid.UUID(data.lead_id))
+        except ValueError:
+            raise ApiError(422, "VALIDATION_ERROR", "Неверная заявка") from None
     user = await management.create_branch_user(
         db, admin,
         UserCreateIn(name=data.name, phone=data.phone, role="student", group_id=data.group_id or None, password=data.password),
     )
+    if lead is not None and lead.branch_id == branch.id:
+        # заявка закрыта: у ученика теперь есть аккаунт
+        lead.student_id = user.id
+        await db.commit()
     return ok(to_list_item(user))
 
 
@@ -118,10 +130,10 @@ async def student_password(student_id: uuid.UUID, data: PasswordIn, admin: Admin
     return ok(to_list_item(user))
 
 
-@admin_router.get("/won-leads", response_model=Envelope[list[dict]])
-async def won_leads(_: Administrator):
-    # заявки отдела продаж появятся на этапе 7
-    return ok([])
+@admin_router.get("/won-leads", response_model=Envelope[list[LeadOut]])
+async def won_leads(admin: Administrator, db: DB):
+    """Записались через отдел продаж, а аккаунта ещё нет."""
+    return ok([await leads.lead_out(db, x) for x in await leads.won_without_account(db, pay.branch_of(admin).id)])
 
 
 @admin_router.get("/payments", response_model=Envelope[PaymentsMonth])

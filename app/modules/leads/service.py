@@ -1,0 +1,153 @@
+"""Правила лидов."""
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.responses import ApiError
+from app.modules.branches.models import Branch
+from app.modules.leads.models import LEAD_SOURCES, LEAD_STATUSES, STATUS_RU, Lead, LeadNote
+from app.modules.leads.schemas import LeadCreateIn, LeadNoteOut, LeadOut, LeadStats, LeadUpdateIn
+from app.modules.notifications.service import link_for, notify
+from app.modules.users.models import User
+
+# кто работает с лидами: продажи, администратор и директор — своего филиала, SuperAdmin — все
+CAN_SEE = {"sales", "administrator", "director", "super_admin"}
+
+
+def last9(phone: str) -> str:
+    return "".join(ch for ch in phone if ch.isdigit())[-9:]
+
+
+def ensure_access(me: User) -> None:
+    if not CAN_SEE & set(me.all_roles):
+        raise ApiError(403, "FORBIDDEN", "Нет доступа к лидам")
+
+
+def _scope(query, me: User):
+    return query if me.role == "super_admin" else query.where(Lead.branch_id == me.branch_id)
+
+
+async def lead_out(db: AsyncSession, lead: Lead) -> LeadOut:
+    branch = await db.get(Branch, lead.branch_id)
+    assigned = await db.get(User, lead.assigned_to_id) if lead.assigned_to_id else None
+    return LeadOut(
+        id=lead.id, name=lead.name, phone=lead.phone, source=lead.source, course=lead.course,
+        status=lead.status, trial_at=lead.trial_at, lost_reason=lead.lost_reason,
+        assigned_to_id=lead.assigned_to_id, assigned_to_name=assigned.name if assigned else None,
+        branch_id=lead.branch_id, branch_name=branch.name if branch else "",
+        student_id=lead.student_id,
+        notes=[LeadNoteOut.model_validate(n) for n in lead.notes],
+        created_at=lead.created_at, updated_at=lead.updated_at,
+    )
+
+
+async def visible(db: AsyncSession, me: User) -> list[Lead]:
+    ensure_access(me)
+    rows = await db.execute(_scope(select(Lead), me).order_by(Lead.updated_at.desc()))
+    return list(rows.scalars())
+
+
+async def get(db: AsyncSession, me: User, lead_id: uuid.UUID) -> Lead:
+    ensure_access(me)
+    lead = await db.get(Lead, lead_id, populate_existing=True)
+    if lead is None or (me.role != "super_admin" and lead.branch_id != me.branch_id):
+        raise ApiError(404, "ENTITY_NOT_FOUND", "Лид не найден")
+    return lead
+
+
+def _today(dt: datetime | None) -> bool:
+    return dt is not None and dt.astimezone().date() == datetime.now().astimezone().date()
+
+
+async def stats(db: AsyncSession, me: User) -> LeadStats:
+    leads = await visible(db, me)
+    by_status = {s: sum(1 for x in leads if x.status == s) for s in LEAD_STATUSES}
+    return LeadStats(
+        by_status=by_status,
+        by_source={s: sum(1 for x in leads if x.source == s) for s in LEAD_SOURCES},
+        conversion=round(by_status["won"] / len(leads) * 100) if leads else 0,
+        new_today=sum(1 for x in leads if _today(x.created_at)),
+        trials_today=sum(1 for x in leads if x.status == "trial" and _today(x.trial_at)),
+    )
+
+
+async def create(db: AsyncSession, me: User, data: LeadCreateIn) -> Lead:
+    ensure_access(me)
+    if me.role == "super_admin" or me.branch_id is None:
+        raise ApiError(403, "FORBIDDEN", "Лида добавляет филиал")
+    for x in await visible(db, me):
+        if last9(x.phone) == last9(data.phone) and x.status != "lost":
+            raise ApiError(409, "CONFLICT", "Лид с этим телефоном уже есть")
+    sales = "sales" in me.all_roles
+    lead = Lead(
+        branch_id=me.branch_id, name=data.name.strip(), phone=data.phone.strip(), source=data.source,
+        course=data.course.strip() or "Fullstack + AI", status="new",
+        assigned_to_id=me.id if sales else None,
+        notes=[LeadNote(author_name=me.name, kind="note", text=data.comment.strip())] if data.comment.strip() else [],
+    )
+    db.add(lead)
+    await db.commit()
+    return await db.get(Lead, lead.id, populate_existing=True)
+
+
+async def update(db: AsyncSession, me: User, lead_id: uuid.UUID, data: LeadUpdateIn) -> Lead:
+    lead = await get(db, me, lead_id)
+    fields = data.model_fields_set
+    trial_at = data.trial_at if "trial_at" in fields else lead.trial_at
+    if data.status == "trial" and not trial_at:
+        raise ApiError(422, "VALIDATION_ERROR", "Укажите время пробного урока")
+    if data.status == "lost" and not (data.lost_reason or "").strip():
+        raise ApiError(422, "VALIDATION_ERROR", "Укажите причину отказа")
+    prev = lead.status
+    for f in ("name", "phone", "course", "source", "status"):
+        if f in fields and getattr(data, f) is not None:
+            setattr(lead, f, getattr(data, f))
+    if "trial_at" in fields:
+        lead.trial_at = data.trial_at
+    if data.status == "lost":
+        lead.lost_reason = data.lost_reason.strip()
+    elif data.status:
+        lead.lost_reason = None
+    if "sales" in me.all_roles and (data.take_me or (data.status and lead.assigned_to_id is None)):
+        lead.assigned_to_id = me.id
+    if data.status and data.status != prev:
+        extra = ""
+        if data.status == "trial" and lead.trial_at:
+            extra = f" ({lead.trial_at.astimezone().strftime('%d.%m %H:%M')})"
+        elif data.status == "lost":
+            extra = f": {lead.lost_reason}"
+        lead.notes.append(LeadNote(author_name=me.name, kind="status",
+                                   text=f"{STATUS_RU[prev]} → {STATUS_RU[data.status]}{extra}"))
+        if data.status == "won":
+            # записался — администратору: создать ученику аккаунт и взять оплату
+            admins = (
+                await db.execute(
+                    select(User.id).where(User.branch_id == lead.branch_id, User.role == "administrator",
+                                          User.is_blocked.is_(False))
+                )
+            ).scalars()
+            notify(db, list(admins), "Новый ученик от отдела продаж",
+                   f"{lead.name}, {lead.phone} — создайте аккаунт и примите оплату.",
+                   kind="success", link=link_for("administrator", "students"))
+    await db.commit()
+    return await db.get(Lead, lead.id, populate_existing=True)
+
+
+async def add_note(db: AsyncSession, me: User, lead_id: uuid.UUID, text: str, kind: str) -> Lead:
+    lead = await get(db, me, lead_id)
+    lead.notes.append(LeadNote(author_name=me.name, kind=kind, text=text.strip()))
+    lead.updated_at = datetime.now().astimezone()
+    await db.commit()
+    return await db.get(Lead, lead.id, populate_existing=True)
+
+
+async def won_without_account(db: AsyncSession, branch_id: uuid.UUID) -> list[Lead]:
+    rows = await db.execute(
+        select(Lead)
+        .where(Lead.branch_id == branch_id, Lead.status == "won", Lead.student_id.is_(None))
+        .order_by(Lead.updated_at.desc())
+    )
+    return list(rows.scalars())
