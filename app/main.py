@@ -36,6 +36,9 @@ from app.modules.notifications.router import router as notifications_router
 from app.modules.tasks.router import router as tasks_router
 from app.modules.accounting.router import accountant_router
 from app.modules.accounting.router import director_router as director_accounting_router
+from app.modules.analytics.router import router as analytics_router
+from app.modules.reports.router import director_router as director_reports_router
+from app.modules.reports.router import super_router as super_reports_router
 from app.modules.learning.router import student_router as learning_router
 from app.modules.learning.router import super_router as super_learning_router
 from app.modules.users.manage_router import director_router as director_users_router
@@ -97,6 +100,9 @@ api.include_router(tasks_router)
 api.include_router(leads_router)
 api.include_router(accountant_router)
 api.include_router(director_accounting_router)
+api.include_router(analytics_router)
+api.include_router(director_reports_router)
+api.include_router(super_reports_router)
 app.include_router(api)
 
 # открытые файлы (фото филиала). Паспорта лежат в private/ и сюда не попадают

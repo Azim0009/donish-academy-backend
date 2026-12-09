@@ -55,7 +55,6 @@ class BranchOut(CamelModel):
     director_name: str | None
     students_count: int
     mentors_count: int
-    # группы и курсы появятся на этапе 4
     groups_count: int = 0
     completion_rate: int = 0
     courses_count: int = 0
@@ -64,7 +63,7 @@ class BranchOut(CamelModel):
 class BranchDetail(CamelModel):
     branch: BranchOut
     directors: list[UserListItem]
-    # рост учеников — на этапе 8 (статистика)
+    # рост учеников по неделям
     growth: list[dict] = []
     audit: list[AuditLogOut] = []
 

@@ -5,6 +5,9 @@ import uuid
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.analytics import service as analytics
+from app.modules.groups.models import Group
+from app.modules.learning.models import Track
 from app.core import storage
 from app.core.config import settings
 from app.core.responses import ApiError
@@ -63,6 +66,13 @@ async def _to_out(db: AsyncSession, branches: list[Branch]) -> list[BranchOut]:
     ids = [b.id for b in branches]
     counts = await _counts(db, ids)
     directors = await _director_names(db, ids)
+    groups = dict(
+        (await db.execute(select(Group.branch_id, func.count()).where(Group.branch_id.in_(ids)).group_by(Group.branch_id))).all()
+    )
+    courses = dict(
+        (await db.execute(select(Track.branch_id, func.count()).where(Track.branch_id.in_(ids)).group_by(Track.branch_id))).all()
+    )
+    completion = await analytics.completion_by_branch(db, ids)
     return [
         BranchOut(
             id=b.id,
@@ -80,6 +90,9 @@ async def _to_out(db: AsyncSession, branches: list[Branch]) -> list[BranchOut]:
             director_name=directors.get(b.id),
             students_count=counts.get((b.id, "student"), 0),
             mentors_count=counts.get((b.id, "mentor"), 0),
+            groups_count=groups.get(b.id, 0),
+            courses_count=courses.get(b.id, 0),
+            completion_rate=completion.get(b.id, 0),
         )
         for b in branches
     ]
@@ -119,6 +132,7 @@ async def branch_detail(db: AsyncSession, branch_id: uuid.UUID) -> BranchDetail:
     return BranchDetail(
         branch=out,
         directors=[to_list_item(u) for u in directors],
+        growth=await analytics.weekly_growth(db, [branch.id], 12),
         audit=[AuditLogOut.model_validate(log) for log in logs],
     )
 
