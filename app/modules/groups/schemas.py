@@ -95,7 +95,7 @@ class StudentDetail(CamelModel):
 class GroupAiInfo(CamelModel):
     ai_mentor: bool
     ai_hints_only: bool
-    # вопросы к AI — этап 9
+    # вопросы учеников AI за неделю
     week_count: int = 0
     asked_students: int = 0
     recent: list[dict] = []

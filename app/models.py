@@ -19,6 +19,8 @@ from app.modules.accounting.models import AccountantReport, ExpenseEntry, Invent
 from app.modules.reports.models import BranchReport
 from app.modules.contracts.models import Contract, ContractTemplate
 from app.modules.settings.models import PlatformSettings
+from app.modules.ai.models import AiQuestion
+from app.modules.partners.models import Partner, PartnerCourse, PartnerLesson, PartnerModule, PartnerStudent
 from app.modules.users.models import User, UserRole
 
 __all__ = [
@@ -38,6 +40,12 @@ __all__ = [
     "Contract",
     "ContractTemplate",
     "PlatformSettings",
+    "AiQuestion",
+    "Partner",
+    "PartnerCourse",
+    "PartnerLesson",
+    "PartnerModule",
+    "PartnerStudent",
     "ExpenseEntry",
     "InventoryCheck",
     "InventoryItem",

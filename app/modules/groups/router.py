@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.core.deps import DB, CurrentUser, require_role
 from app.core.responses import ApiError, Envelope, ok
+from app.modules.ai import service as ai
 from app.modules.assessment import service as a
 from app.modules.groups import service as g
 from app.modules.requests import service as requests
@@ -108,7 +109,7 @@ async def mentor_group(group_id: uuid.UUID, mentor: Mentor, db: DB):
 @mentor_router.get("/groups/{group_id}/ai", response_model=Envelope[GroupAiInfo])
 async def mentor_group_ai(group_id: uuid.UUID, mentor: Mentor, db: DB):
     group = await g.get_for_mentor(db, mentor, group_id)
-    return ok(GroupAiInfo(ai_mentor=group.ai_mentor, ai_hints_only=group.ai_hints_only))
+    return ok(GroupAiInfo(ai_mentor=group.ai_mentor, ai_hints_only=group.ai_hints_only, **await ai.group_info(db, group)))
 
 
 @mentor_router.patch("/groups/{group_id}/ai", response_model=Envelope[GroupAiInfo])

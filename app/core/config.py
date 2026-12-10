@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     refresh_token_days: int = 30
     # cookie с refresh-токеном: Secure — только по HTTPS (на сервере True)
     cookie_secure: bool = False
+
+    # AI-ментор: сколько вопросов в день может задать ученик
+    ai_daily_limit: int = 20
     cookie_domain: str | None = None
     # логин сотрудника «azim» = почта «azim@donish.tj»
     staff_email_domain: str = "donish.tj"
