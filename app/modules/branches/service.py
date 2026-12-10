@@ -6,6 +6,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.analytics import service as analytics
+from app.modules.contracts import service as contracts
 from app.modules.groups.models import Group
 from app.modules.learning.models import Track
 from app.core import storage
@@ -243,6 +244,7 @@ async def assign_director(
     )
     db.add(user)
     await db.flush()
+    await contracts.make_contract(db, user)  # договор с ФИО директора — сразу
     audit.record(
         db, actor, "AssignRole", "User", f"Назначен директор филиала: {user.name}",
         branch=branch, entity_id=user.id,

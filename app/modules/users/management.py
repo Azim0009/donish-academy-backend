@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.deps import ensure_branch
 from app.core.responses import ApiError
 from app.core.security import hash_password
+from app.modules.contracts import service as contracts
 from app.modules.audit import service as audit
 from app.modules.auth import sessions
 from app.modules.groups import service as groups
@@ -144,6 +145,7 @@ async def create_branch_user(db: AsyncSession, director: User, data: UserCreateI
         await groups.put_student_in_group(db, director, user, _uuid(data.group_id, "groupId"))
     db.add(user)
     await db.flush()
+    await contracts.make_contract(db, user)  # администратору и ментору — договор с его ФИО
     who = "ученик" if data.role == "student" else "сотрудник"
     audit.record(
         db, director, "Create", "User", f"Добавлен {who}: {user.name} ({data.role})",

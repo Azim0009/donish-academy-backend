@@ -17,6 +17,8 @@ from app.modules.notifications.models import Notification
 from app.modules.tasks.models import Task, TaskComment
 from app.modules.accounting.models import AccountantReport, ExpenseEntry, InventoryCheck, InventoryItem
 from app.modules.reports.models import BranchReport
+from app.modules.contracts.models import Contract, ContractTemplate
+from app.modules.settings.models import PlatformSettings
 from app.modules.users.models import User, UserRole
 
 __all__ = [
@@ -33,6 +35,9 @@ __all__ = [
     "Task",
     "AccountantReport",
     "BranchReport",
+    "Contract",
+    "ContractTemplate",
+    "PlatformSettings",
     "ExpenseEntry",
     "InventoryCheck",
     "InventoryItem",
