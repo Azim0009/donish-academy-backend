@@ -18,8 +18,10 @@ from app.modules.groups import service as groups
 from app.modules.learning import progress as pr
 from app.modules.live import service as live
 from app.modules.learning import service as s
+from app.modules.assessment.models import Submission
 from app.modules.learning.schemas import (
     BranchStudents,
+    CodeFiles,
     CompleteOut,
     LessonCreateIn,
     LessonOut,
@@ -28,6 +30,7 @@ from app.modules.learning.schemas import (
     ModuleCreateIn,
     ModuleOut,
     ModuleWithTrackOut,
+    MySubmissionOut,
     NetworkTrackOut,
     ProgressOut,
     QuizAnswersIn,
@@ -179,6 +182,17 @@ async def lesson(lesson_id: uuid.UUID, user: CurrentUser, db: DB):
     if session:
         out.live_session = session.model_dump(mode="json", by_alias=True)
         out.recording_url = session.recording_url or ""
+    # последняя отправка домашки: статус, комментарий ментора и код
+    last = await db.scalar(
+        select(Submission)
+        .where(Submission.user_id == user.id, Submission.lesson_id == lesson.id)
+        .order_by(Submission.created_at.desc())
+        .limit(1)
+    )
+    if last:
+        out.my_submission = MySubmissionOut(
+            status=last.status, feedback=last.feedback, attempt=last.attempt, code=CodeFiles(**(last.code or {}))
+        )
     # ни готовое решение, ни правильные ответы теста ученику заранее не отдаём
     if out.exercise:
         out.exercise.solution_code = None

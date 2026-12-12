@@ -103,6 +103,15 @@ class LessonOut(CamelModel):
     exercise: ExerciseData
     quiz: list[QuizQuestion]
     next_lesson_id: uuid.UUID | None
+    # последняя отправка домашки этим учеником (только для ученика), иначе null
+    my_submission: "MySubmissionOut | None" = None
+
+
+class MySubmissionOut(CamelModel):
+    status: str  # pending | passed | failed
+    feedback: str | None = None
+    attempt: int
+    code: CodeFiles
 
 
 class TrackModulesOut(CamelModel):
@@ -227,3 +236,6 @@ class ProgressOut(CamelModel):
 
 class CompleteOut(CamelModel):
     xp_earned: int
+
+
+LessonOut.model_rebuild()

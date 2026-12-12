@@ -127,3 +127,21 @@ async def test_scores_journal_and_extra_exam(client):
     # чужой ментор баллы не ставит
     other, h2 = await staff(client, "mentor2@donish.tj", "mentor", branch)
     assert (await week(client, h2, sid, 1, 10)).status_code == 403
+
+
+async def test_lesson_shows_my_submission(client):
+    """Ученик видит в уроке статус своей домашки и комментарий ментора."""
+    c, branch, hd, mentor, hm, group = await setup(client)
+    lesson_url = f"/api/v1/lessons/{c['l1']['id']}"
+    assert (await client.get(lesson_url, headers=c["hst"])).json()["data"]["mySubmission"] is None
+
+    await client.post(f"/api/v1/exercises/{c['l1']['id']}/submit", json={"code": CODE}, headers=c["hst"])
+    mine = (await client.get(lesson_url, headers=c["hst"])).json()["data"]["mySubmission"]
+    assert mine["status"] == "pending"
+    assert mine["code"]["html"] == "<h1>Привет</h1>"
+
+    sub = (await client.get(f"{M}/submissions", headers=hm)).json()["data"][0]
+    await client.post(f"{M}/submissions/{sub['id']}/review", json={"status": "failed", "feedback": "Добавь h2"}, headers=hm)
+    mine = (await client.get(lesson_url, headers=c["hst"])).json()["data"]["mySubmission"]
+    assert mine["status"] == "failed"
+    assert mine["feedback"] == "Добавь h2"
