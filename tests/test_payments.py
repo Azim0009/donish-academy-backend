@@ -31,6 +31,10 @@ async def test_accept_payment_and_month_table(client):
     first = res.json()["data"]
     assert first["receiptNo"].startswith("DA-") and first["receiptNo"].endswith("-00001")
     assert first["checkPhoto"] is None and first["receivedByName"] == "Тест"
+    # ученик получил уведомление с номером квитанции
+    hs = bearer((await login(client, "900000001")).json()["data"]["accessToken"])
+    notes = (await client.get("/api/v1/notifications", headers=hs)).json()["data"]
+    assert notes[0]["title"] == "Оплата принята" and first["receiptNo"] in notes[0]["body"]
 
     table = (await client.get(f"{A}/payments", params={"month": "2026-12"}, headers=ha)).json()["data"]
     assert table["fee"] == 600

@@ -29,7 +29,7 @@ async def test_task_flow_with_notifications(client):
 
     # исполнителю пришло уведомление
     notes = (await client.get(N, headers=hc)).json()["data"]
-    assert notes[0]["title"] == "Новая задача" and notes[0]["link"] == "/cleaner/tasks"
+    assert notes[0]["title"] == "Новая задача" and notes[0]["link"].startswith("/cleaner/tasks?scope=mine&task=")
 
     url = f"{T}/{task['id']}"
     # исполнитель не закрывает задачу и не меняет название

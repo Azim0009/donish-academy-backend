@@ -42,7 +42,7 @@ from app.modules.reports.router import super_router as super_reports_router
 from app.modules.contracts.router import director_router as director_contracts_router
 from app.modules.contracts.router import super_router as super_contracts_router
 from app.modules.ai.router import router as ai_router
-from app.modules.partners.router import partner_router, public_router
+from app.modules.partners.router import partner_router
 from app.modules.partners.router import super_router as super_partners_router
 from app.modules.learning.router import student_router as learning_router
 from app.modules.learning.router import super_router as super_learning_router
@@ -112,7 +112,6 @@ api.include_router(director_contracts_router)
 api.include_router(super_contracts_router)
 api.include_router(ai_router)
 api.include_router(partner_router)
-api.include_router(public_router)
 api.include_router(super_partners_router)
 app.include_router(api)
 

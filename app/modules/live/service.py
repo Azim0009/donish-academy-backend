@@ -1,11 +1,13 @@
 """Правила онлайн-уроков."""
 
 import uuid
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.responses import ApiError
+from app.modules.branches.models import Branch
 from app.modules.groups import service as groups
 from app.modules.groups.models import Group
 from app.modules.learning.models import CourseModule, Lesson, Track
@@ -17,6 +19,7 @@ from app.modules.live.schemas import (
     LiveSessionPatch,
     detect_provider,
 )
+from app.modules.notifications.service import link_for, notify
 from app.modules.users.models import User
 
 
@@ -118,7 +121,7 @@ async def _check(db: AsyncSession, mentor: User, group_id: uuid.UUID, lesson_id:
 
 
 async def create(db: AsyncSession, mentor: User, data: LiveSessionIn) -> LiveSession:
-    await _check(db, mentor, data.group_id, data.lesson_id)
+    group = await _check(db, mentor, data.group_id, data.lesson_id)
     session = LiveSession(
         group_id=data.group_id,
         lesson_id=data.lesson_id,
@@ -130,6 +133,13 @@ async def create(db: AsyncSession, mentor: User, data: LiveSessionIn) -> LiveSes
         is_cancelled=False,
     )
     db.add(session)
+    lesson = await db.get(Lesson, data.lesson_id)
+    students = (await db.execute(select(User.id).where(User.group_id == group.id, User.role == "student"))).scalars()
+    branch = await db.get(Branch, group.branch_id)
+    tz = ZoneInfo(branch.time_zone if branch and branch.time_zone else "Asia/Dushanbe")
+    when = data.starts_at.astimezone(tz).strftime("%d.%m в %H:%M")
+    notify(db, list(students), "Онлайн-урок", f"{lesson.title if lesson else 'Урок'} — {when}",
+           link=link_for("student", "live"))
     await db.commit()
     await db.refresh(session)
     return session

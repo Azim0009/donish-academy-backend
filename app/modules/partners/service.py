@@ -1,5 +1,6 @@
 """Правила партнёров: кабинет, курсы с модулями и уроками, заявки, публичная страница."""
 
+import re
 import uuid
 
 from sqlalchemy import func, select, update
@@ -53,9 +54,18 @@ async def me(db: AsyncSession, user: User) -> Partner:
     return p
 
 
+async def _free_code(db: AsyncSession, login: str) -> str:
+    """Внутренний код партнёра из логина: aliev.firuz → aliev-firuz (если занят — aliev-firuz-2)."""
+    base = re.sub(r"[^a-z0-9]+", "-", login.lower()).strip("-")[:26] or "partner"
+    code, n = base, 2
+    while await db.scalar(select(Partner).where(Partner.code == code)):
+        code, n = f"{base}-{n}", n + 1
+    return code
+
+
 async def create_partner(db: AsyncSession, admin: User, data: PartnerCreateIn) -> Partner:
-    if await db.scalar(select(Partner).where(Partner.code == data.code)):
-        raise ApiError(409, "CONFLICT", "Такая ссылка уже занята")
+    if data.code and await db.scalar(select(Partner).where(Partner.code == data.code)):
+        raise ApiError(409, "CONFLICT", "Такой код уже занят")
     email = f"{data.login}@{settings.staff_email_domain}"
     if await users_repo.get_by_email(db, email):
         raise ApiError(409, "EMAIL_ALREADY_EXISTS", "Логин уже занят")
@@ -65,10 +75,11 @@ async def create_partner(db: AsyncSession, admin: User, data: PartnerCreateIn) -
     )
     db.add(user)
     await db.flush()
-    p = Partner(user_id=user.id, code=data.code, specialty=data.specialty.strip(), bio="",
+    code = data.code or await _free_code(db, data.login)
+    p = Partner(user_id=user.id, code=code, specialty=data.specialty.strip(), bio="",
                 share_percent=data.share_percent, is_active=True, clicks=0)
     db.add(p)
-    audit.record(db, admin, "Create", "Partner", f"Добавлен партнёр: {user.name} (/p/{data.code})", entity_id=user.id)
+    audit.record(db, admin, "Create", "Partner", f"Добавлен партнёр: {user.name}", entity_id=user.id)
     await db.commit()
     await db.refresh(p)
     return p
@@ -84,7 +95,7 @@ async def patch_partner(db: AsyncSession, admin: User, partner_id: uuid.UUID, is
         p.is_active = is_active
         # выключили партнёра — он не может войти
         await db.execute(update(User).where(User.id == p.user_id).values(is_blocked=not is_active))
-    audit.record(db, admin, "Update", "Partner", f"Партнёр /p/{p.code}: изменён", entity_id=p.user_id)
+    audit.record(db, admin, "Update", "Partner", f"Партнёр {p.code}: изменён", entity_id=p.user_id)
     await db.commit()
     await db.refresh(p)
     return p
@@ -308,23 +319,15 @@ async def set_student_status(db: AsyncSession, p: Partner, student_id: uuid.UUID
     return s
 
 
-# ---------- Публичная страница ----------
-async def public_partner(db: AsyncSession, code: str) -> Partner:
-    p = await db.scalar(select(Partner).where(Partner.code == code.lower(), Partner.is_active.is_(True)))
-    if p is None:
-        raise ApiError(404, "ENTITY_NOT_FOUND", "Страница не найдена")
-    return p
-
-
-async def apply(db: AsyncSession, code: str, name: str, phone: str, course_id: uuid.UUID) -> PartnerStudent:
-    p = await public_partner(db, code)
+# ---------- Ученики партнёра (добавляет сам партнёр) ----------
+async def add_student(db: AsyncSession, p: Partner, name: str, phone: str, course_id: uuid.UUID) -> PartnerStudent:
     c = await db.get(PartnerCourse, course_id)
-    if c is None or c.partner_id != p.id or c.status != "published":
+    if c is None or c.partner_id != p.id:
         raise ApiError(400, "VALIDATION_ERROR", "Выберите курс")
     mine = (await db.execute(select(PartnerStudent.phone).where(PartnerStudent.course_id == c.id))).scalars()
     if any(last9(x) == last9(phone) for x in mine):
-        raise ApiError(409, "CONFLICT", "Вы уже оставили заявку на этот курс — партнёр скоро свяжется с вами")
-    s = PartnerStudent(partner_id=p.id, course_id=c.id, name=name.strip(), phone=phone.strip(), status="new")
+        raise ApiError(409, "CONFLICT", "Этот ученик уже записан на этот курс")
+    s = PartnerStudent(partner_id=p.id, course_id=c.id, name=name.strip(), phone=phone.strip(), status="enrolled")
     db.add(s)
     await db.commit()
     await db.refresh(s)

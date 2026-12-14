@@ -48,6 +48,10 @@ async def test_submit_review_flow(client):
     assert sub["attempt"] == 1
     dash = (await client.get(f"{M}/dashboard", headers=hm)).json()["data"]
     assert dash["pendingCount"] == 1
+    # ментор получил уведомление со ссылкой прямо на работу
+    notes = (await client.get("/api/v1/notifications", headers=hm)).json()["data"]
+    assert notes[0]["title"] == "Новая работа на проверку"
+    assert notes[0]["link"] == f"/mentor/submissions/{sub['id']}"
     assert dash["groups"][0]["pendingReviews"] == 1
 
     # «не принято» без комментария нельзя

@@ -35,7 +35,8 @@ class PartnerCreateIn(CamelModel):
     login: str
     password: str
     specialty: str = Field(min_length=2, max_length=120)
-    code: str
+    # код больше не вводят — создаётся сам из логина (внутренний, ссылки /p/ нет)
+    code: str | None = None
     share_percent: int = Field(ge=5, le=70)
 
     no_html = field_validator("name", "specialty")(check_no_html)
@@ -45,7 +46,9 @@ class PartnerCreateIn(CamelModel):
 
     @field_validator("code")
     @classmethod
-    def code_ok(cls, value: str) -> str:
+    def code_ok(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
         value = value.strip().lower()
         if not re.fullmatch(r"[a-z0-9-]{3,30}", value):
             raise ValueError("Код ссылки: латиница, цифры и «-», 3–30 символов")
@@ -147,7 +150,9 @@ class StudentStatusIn(CamelModel):
     status: str = Field(pattern="^(new|enrolled|rejected)$")
 
 
-class ApplyIn(CamelModel):
+class StudentAddIn(CamelModel):
+    """Партнёр сам добавляет своего ученика на свой курс."""
+
     name: str = Field(min_length=2, max_length=120)
     phone: str = Field(min_length=9, max_length=20)
     course_id: uuid.UUID

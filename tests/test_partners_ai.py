@@ -1,23 +1,22 @@
-"""Этап 9.2: партнёры (курсы, конструктор, публичная страница, заявки) и AI-ментор."""
+"""Этап 9.2: партнёры (курсы, конструктор, свои ученики) и AI-ментор."""
 
 from tests.conftest import bearer, login, make_user
 from tests.test_assessment import setup as group_setup
 
 S = "/api/v1/superadmin/partners"
 P = "/api/v1/partner"
-PUB = "/api/v1/public/partners"
 
 
 async def test_partner_full_flow(client):
     await make_user("superadmin@donish.tj", "super_admin")
     hs = bearer((await login(client, "superadmin")).json()["data"]["accessToken"])
     body = {"name": "Фарид Дизайнер", "phone": "+992 90 111 11 11", "login": "farid", "password": "secret123",
-            "specialty": "UI/UX", "code": "Farid-Design", "sharePercent": 40}
+            "specialty": "UI/UX", "sharePercent": 40}
     res = await client.post(S, json=body, headers=hs)
     assert res.status_code == 201, res.text
     partner = res.json()["data"]
-    assert partner["code"] == "farid-design"
-    assert (await client.post(S, json={**body, "login": "farid2"}, headers=hs)).status_code == 409  # ссылка занята
+    assert partner["code"] == "farid"  # код создаётся сам из логина
+    assert (await client.post(S, json=body, headers=hs)).status_code == 409  # логин занят
 
     hp = bearer((await login(client, "farid", "secret123")).json()["data"]["accessToken"])
     course = {"title": "UI/UX в Figma", "description": "Дизайн интерфейсов с нуля", "level": "beginner",
@@ -35,27 +34,24 @@ async def test_partner_full_flow(client):
     builder = (await client.get(f"{P}/courses/{cid}/modules", headers=hp)).json()["data"]
     assert builder["course"]["lessonsCount"] == 1 and builder["modules"][0]["lessons"][0]["title"] == "Что такое UX"
 
-    # черновик на публичной странице не виден → публикуем
-    assert (await client.get(f"{PUB}/farid-design")).json()["data"]["courses"] == []
     await client.patch(f"{P}/courses/{cid}", json={"status": "published"}, headers=hp)
-    page = (await client.get(f"{PUB}/farid-design")).json()["data"]
-    assert page["courses"][0]["program"] == [{"title": "Основы", "lessons": ["Что такое UX"]}]
 
-    apply = {"name": "Ученик", "phone": "+992 93 222 22 22", "courseId": cid}
-    assert (await client.post(f"{PUB}/farid-design/apply", json=apply)).status_code == 201
-    assert (await client.post(f"{PUB}/farid-design/apply", json=apply)).status_code == 409  # уже оставил заявку
+    # партнёр сам добавляет своего ученика (публичной ссылки /p/ больше нет)
+    student = {"name": "Ученик", "phone": "+992 93 222 22 22", "courseId": cid}
+    res = await client.post(f"{P}/students", json=student, headers=hp)
+    assert res.status_code == 201, res.text
+    assert res.json()["data"]["status"] == "enrolled"
+    assert (await client.post(f"{P}/students", json=student, headers=hp)).status_code == 409  # уже записан
+    assert (await client.get("/api/v1/public/partners/farid")).status_code == 404
 
-    [app] = (await client.get(f"{P}/students", headers=hp)).json()["data"]
-    await client.patch(f"{P}/students/{app['id']}", json={"status": "enrolled"}, headers=hp)
     dash = (await client.get(f"{P}/dashboard", headers=hp)).json()["data"]
-    assert dash["enrolled"] == 1 and dash["clicks"] == 2 and dash["monthlyIncome"] == 200  # 500 × 40%
+    assert dash["enrolled"] == 1 and dash["monthlyIncome"] == 200  # 500 × 40%
 
     # курс с учениками не удалить
     assert (await client.delete(f"{P}/courses/{cid}", headers=hp)).status_code == 409
 
-    # SuperAdmin выключает партнёра — страница пропадает, войти нельзя
+    # SuperAdmin выключает партнёра — войти нельзя
     await client.patch(f"{S}/{partner['id']}", json={"isActive": False}, headers=hs)
-    assert (await client.get(f"{PUB}/farid-design")).status_code == 404
     assert (await login(client, "farid", "secret123")).status_code != 200
 
 

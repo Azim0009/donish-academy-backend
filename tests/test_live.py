@@ -42,6 +42,9 @@ async def test_mentor_schedules_student_sees(client):
 
     mine = (await client.get("/api/v1/live-sessions/me", headers=hs)).json()["data"]
     assert [x["id"] for x in mine] == [session["id"]]
+    # ученик получил уведомление об онлайн-уроке
+    notes = (await client.get("/api/v1/notifications", headers=hs)).json()["data"]
+    assert notes[0]["title"] == "Онлайн-урок" and notes[0]["link"] == "/student/live"
 
     # запись после урока видна прямо внутри урока
     rec = "https://www.youtube.com/watch?v=UB1O30fR-EE"

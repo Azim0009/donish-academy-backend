@@ -111,7 +111,8 @@ async def create(db: AsyncSession, me: User, data: TaskCreateIn) -> Task:
         assignee_id=to.id, created_by_id=me.id, branch_id=to.branch_id, comments=[],
     )
     db.add(t)
-    notify(db, to.id, "Новая задача", f"{me.name}: {t.title}", link=link_for(to.role, "tasks"))
+    await db.flush()  # нужен id задачи для ссылки в уведомлении
+    notify(db, to.id, "Новая задача", f"{me.name}: {t.title}", link=_task_link(to.role, "mine", t.id))
     await db.commit()
     return await reload(db, t.id)
 
@@ -134,11 +135,16 @@ async def update(db: AsyncSession, me: User, task_id: uuid.UUID, data: TaskUpdat
     creator = await db.get(User, t.created_by_id)
     if t.status == "review" and prev != "review":
         notify(db, creator.id, "Задача выполнена — проверьте", f"{assignee.name}: {t.title}",
-               link=link_for(creator.role, "tasks"))
+               link=_task_link(creator.role, "created", t.id))
     if t.status == "done" and prev != "done" and me.id != assignee.id:
-        notify(db, assignee.id, "Задача принята", t.title, kind="success", link=link_for(assignee.role, "tasks"))
+        notify(db, assignee.id, "Задача принята", t.title, kind="success", link=_task_link(assignee.role, "mine", t.id))
     await db.commit()
     return await reload(db, t.id)
+
+
+def _task_link(role: str, scope: str, task_id: uuid.UUID) -> str:
+    """Ссылка из уведомления: сразу нужная вкладка («Мне» / «Я поставил») и открытая задача."""
+    return f"{link_for(role, 'tasks')}?scope={scope}&task={task_id}"
 
 
 async def delete(db: AsyncSession, me: User, task_id: uuid.UUID) -> None:
@@ -155,7 +161,7 @@ async def comment(db: AsyncSession, me: User, task_id: uuid.UUID, text: str) -> 
     creator = await db.get(User, t.created_by_id)
     other = creator if assignee.id == me.id else assignee
     notify(db, other.id, f"Комментарий к задаче: {t.title}", f"{me.name}: {text.strip()}",
-           link=link_for(other.role, "tasks"))
+           link=_task_link(other.role, "created" if other.id == creator.id else "mine", t.id))
     t.updated_at = datetime.now(UTC)  # задача поднимается вверх списка
     await db.commit()
     return await reload(db, t.id)

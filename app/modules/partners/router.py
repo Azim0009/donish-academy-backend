@@ -1,7 +1,6 @@
 """Партнёры.
 
-/partner/...                 — кабинет партнёра: обзор, курсы, модули, уроки, заявки
-/public/partners/{code}      — публичная страница (без входа) и заявка на курс
+/partner/...                 — кабинет партнёра: обзор, курсы, модули, уроки, ученики
 /superadmin/partners         — SuperAdmin: список, новый партнёр, включить/выключить, доля
 """
 
@@ -12,14 +11,11 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy import select
 
 from app.core.deps import DB, require_role
-from app.core.redis import redis
-from app.core.request_context import client_ip
 from app.core.responses import ApiError, CamelModel, Envelope, ok
 from app.modules.learning.schemas import LessonOut, LessonUpdateIn
 from app.modules.partners import service as s
-from app.modules.partners.models import Partner, PartnerCourse
+from app.modules.partners.models import Partner
 from app.modules.partners.schemas import (
-    ApplyIn,
     Builder,
     CourseIn,
     CourseOut,
@@ -31,6 +27,7 @@ from app.modules.partners.schemas import (
     PartnerOut,
     PartnerPatchIn,
     PModuleOut,
+    StudentAddIn,
     StudentOut,
     StudentStatusIn,
 )
@@ -40,7 +37,6 @@ PartnerUser = Annotated[User, Depends(require_role("partner"))]
 SuperAdmin = Annotated[User, Depends(require_role("super_admin"))]
 
 partner_router = APIRouter(prefix="/partner", tags=["партнёр"])
-public_router = APIRouter(prefix="/public/partners", tags=["публичная страница партнёра"])
 super_router = APIRouter(prefix="/superadmin/partners", tags=["superadmin: партнёры"])
 
 
@@ -146,42 +142,15 @@ async def students(me: PartnerUser, db: DB):
     return ok([await s.student_out(db, x) for x in await s.students(db, p)])
 
 
+@partner_router.post("/students", response_model=Envelope[StudentOut], status_code=status.HTTP_201_CREATED)
+async def add_student(data: StudentAddIn, me: PartnerUser, db: DB):
+    p = await s.me(db, me)
+    return ok(await s.student_out(db, await s.add_student(db, p, data.name, data.phone, data.course_id)))
+
+
 @partner_router.patch("/students/{student_id}", response_model=Envelope[StudentOut])
 async def student_status(student_id: uuid.UUID, data: StudentStatusIn, me: PartnerUser, db: DB):
     return ok(await s.student_out(db, await s.set_student_status(db, await s.me(db, me), student_id, data.status)))
-
-
-# ---------- Публичная страница (без входа) ----------
-@public_router.get("/{code}", response_model=Envelope[dict])
-async def public_page(code: str, db: DB):
-    p = await s.public_partner(db, code)
-    p.clicks += 1  # сколько раз открыли ссылку
-    await db.commit()
-    user = await db.get(User, p.user_id)
-    published = (
-        await db.execute(
-            select(PartnerCourse).where(PartnerCourse.partner_id == p.id, PartnerCourse.status == "published")
-            .order_by(PartnerCourse.created_at)
-        )
-    ).scalars()
-    out = []
-    for c in published:
-        program = [{"title": m.title, "lessons": [x.title for x in m.lessons]} for m in await s.modules(db, c.id)]
-        out.append({**(await s.course_out(db, c)).model_dump(mode="json", by_alias=True), "program": program})
-    return ok({"name": user.name, "specialty": p.specialty, "bio": p.bio, "code": p.code, "courses": out})
-
-
-@public_router.post("/{code}/apply", response_model=Envelope[dict], status_code=status.HTTP_201_CREATED)
-async def public_apply(code: str, data: ApplyIn, db: DB):
-    # страница открыта всем — не больше 5 заявок в час с одного IP (защита от спама)
-    key = f"partner_apply:{client_ip.get()}"
-    count = await redis.incr(key)
-    if count == 1:
-        await redis.expire(key, 3600)
-    if count > 5:
-        raise ApiError(429, "RATE_LIMITED", "Слишком много заявок. Попробуйте позже.")
-    row = await s.apply(db, code, data.name, data.phone, data.course_id)
-    return ok({"id": str(row.id)})
 
 
 # ---------- SuperAdmin ----------

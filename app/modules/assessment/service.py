@@ -52,6 +52,12 @@ async def submit(db: AsyncSession, student: User, lesson: Lesson, code: dict) ->
         attempt=len(previous) + 1,
     )
     db.add(sub)
+    await db.flush()  # нужен id работы для ссылки
+    group = await db.get(Group, student.group_id)
+    if group is not None and group.mentor_id:
+        again = " (исправленная)" if sub.attempt > 1 else ""
+        notify(db, group.mentor_id, f"Новая работа на проверку{again}", f"{student.name} · {lesson.title}",
+               link=f"/mentor/submissions/{sub.id}")
     await db.commit()
     await db.refresh(sub)
     return sub

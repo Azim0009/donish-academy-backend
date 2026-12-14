@@ -10,6 +10,7 @@ from app.core.responses import ApiError
 from app.modules.audit import service as audit
 from app.modules.groups.models import Group
 from app.modules.requests.models import CrossRequest
+from app.modules.notifications.service import link_for, notify
 from app.modules.users.models import User
 
 
@@ -51,6 +52,9 @@ async def request_group_delete(db: AsyncSession, director: User, group: Group, c
         entity_id=group.id,
     )
     db.add(req)
+    admins = (await db.execute(select(User.id).where(User.role == "super_admin", User.is_blocked.is_(False)))).scalars()
+    notify(db, list(admins), "Запрос на удаление группы", f"{req.from_branch}: {director.name} — группа {group.name}",
+           link=link_for("super_admin", "requests"))
     audit.record(
         db, director, "Create", "Request", f"Запрос на удаление группы {group.name}",
         branch=director.branch, entity_id=group.id,
@@ -97,6 +101,9 @@ async def decide(db: AsyncSession, admin: User, request_id: uuid.UUID, status: s
     req.decided_at = datetime.now(UTC)
     word = "Одобрен" if status == "approved" else "Отклонён"
     audit.record(db, admin, "Update", "Request", f"{word} запрос: {req.subject}", entity_id=req.id)
+    if req.created_by_id:
+        notify(db, req.created_by_id, f"Запрос {word.lower()}", req.subject,
+               kind="success" if status == "approved" else "warning", link=link_for("director", "groups"))
     await db.commit()
     await db.refresh(req)
     return req

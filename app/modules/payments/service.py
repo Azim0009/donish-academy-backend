@@ -13,6 +13,7 @@ from app.modules.branches.models import Branch
 from app.modules.groups.models import Group
 from app.modules.payments.models import Payment
 from app.modules.payments.schemas import PaymentIn, PaymentOut, PaymentRow, PaymentsMonth
+from app.modules.notifications.service import notify
 from app.modules.users.models import User
 
 # стоимость курса в месяц (TJS) — как MONTHLY_FEE во фронтенде; потом настройка филиала
@@ -83,6 +84,7 @@ async def accept(db: AsyncSession, admin: User, data: PaymentIn) -> Payment:
         receipt_no=f"DA-{year}-{seq:05d}",
     )
     db.add(payment)
+    notify(db, student.id, "Оплата принята", f"{data.amount} TJS за {data.month} · чек {payment.receipt_no}", kind="success")
     audit.record(
         db, admin, "Create", "Payment",
         f"Оплата {payment.receipt_no}: {student.name}, {data.amount} TJS за {data.month}",

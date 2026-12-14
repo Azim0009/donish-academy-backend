@@ -75,8 +75,12 @@ async def test_reject_keeps_group_and_group_with_students_not_deleted(client):
     await client.post(url, json={}, headers=hd)
 
     hs = await superadmin(client)
+    notes = (await client.get("/api/v1/notifications", headers=hs)).json()["data"]
+    assert notes[0]["title"] == "Запрос на удаление группы"
     [req] = (await client.get(R, headers=hs)).json()["data"]
     await client.patch(f"{R}/{req['id']}/status", json={"status": "rejected"}, headers=hs)
+    notes = (await client.get("/api/v1/notifications", headers=hd)).json()["data"]
+    assert notes[0]["title"] == "Запрос отклонён"
     detail = (await client.get(f"{G}/{group['id']}", headers=hd)).json()["data"]
     assert detail["group"]["deleteRequested"] is False
 
