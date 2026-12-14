@@ -12,6 +12,7 @@ from app.modules.live.models import LiveSession
 from app.modules.requests.models import CrossRequest
 from app.modules.assessment.models import ExtraExam, Submission, WeekScore
 from app.modules.payments.models import Payment
+from app.modules.reminders.models import ReminderSent
 from app.modules.leads.models import Lead, LeadNote
 from app.modules.notifications.models import Notification
 from app.modules.tasks.models import Task, TaskComment
@@ -31,6 +32,7 @@ __all__ = [
     "CrossRequest",
     "ExtraExam",
     "Payment",
+    "ReminderSent",
     "Lead",
     "LeadNote",
     "Notification",

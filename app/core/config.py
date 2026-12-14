@@ -41,6 +41,8 @@ class Settings(BaseSettings):
 
     # AI-ментор: сколько вопросов в день может задать ученик
     ai_daily_limit: int = 20
+    # напоминания «урок через 30 минут» и «оплата заканчивается» (раз в минуту)
+    reminders_enabled: bool = True
     cookie_domain: str | None = None
     # логин сотрудника «azim» = почта «azim@donish.tj»
     staff_email_domain: str = "donish.tj"

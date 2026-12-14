@@ -4,7 +4,8 @@
 Документация API:      http://localhost:8000/docs
 """
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,6 +44,7 @@ from app.modules.contracts.router import director_router as director_contracts_r
 from app.modules.contracts.router import super_router as super_contracts_router
 from app.modules.ai.router import router as ai_router
 from app.modules.partners.router import partner_router
+from app.modules.reminders.service import reminders_loop
 from app.modules.partners.router import super_router as super_partners_router
 from app.modules.learning.router import student_router as learning_router
 from app.modules.learning.router import super_router as super_learning_router
@@ -53,13 +55,21 @@ from app.modules.users.router import router as users_router
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # фоновая задача: раз в минуту отправляет напоминания (в тестах выключена)
+    task = None
+    if settings.reminders_enabled and settings.app_env != "test":
+        task = asyncio.create_task(reminders_loop())
     yield
+    if task:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
     # при остановке сервера аккуратно закрываем соединения
     await redis.aclose()
     await engine.dispose()
 
 
-app = FastAPI(title=settings.app_name, version="0.9.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.9.1", lifespan=lifespan)
 
 # CORS: фронтенд с этих адресов может обращаться к API (с cookie)
 app.add_middleware(
