@@ -27,14 +27,6 @@ async def test_unknown_address_is_404_in_envelope(client):
     assert res.json()["error"]["code"] == "ENTITY_NOT_FOUND"
 
 
-async def test_register_password_rules(client):
-    res = await client.post(
-        f"{API}/auth/register", json={"name": "Али", "email": "ali@mail.tj", "password": "short"}
-    )
-    assert res.status_code == 422
-    assert "password" in res.json()["error"]["fields"]
-
-
 # ---------- 2. Вход и токены ----------
 async def test_staff_login_by_login_and_by_email(client):
     await make_user("director@donish.tj", "director", branch=await make_branch())
@@ -96,14 +88,11 @@ async def test_logout_kills_access_and_refresh(client):
     assert (await client.post(f"{API}/auth/refresh", headers=old)).status_code == 401
 
 
-async def test_register_and_duplicate_email(client):
+async def test_self_register_is_disabled(client):
+    """Ученики создаются только администратором — самостоятельной регистрации нет."""
     body = {"name": "Али Валиев", "email": "ali@mail.tj", "password": "password1"}
     res = await client.post(f"{API}/auth/register", json=body)
-    assert res.status_code == 201
-    assert res.json()["data"]["user"]["role"] == "student"
-    again = await client.post(f"{API}/auth/register", json=body)
-    assert again.status_code == 409
-    assert again.json()["error"]["code"] == "EMAIL_ALREADY_EXISTS"
+    assert res.status_code in (404, 405)
 
 
 async def test_forgot_and_reset_password(client, caplog):

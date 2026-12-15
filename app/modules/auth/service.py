@@ -19,7 +19,7 @@ from app.core.security import (
 )
 from app.modules.audit import service as audit
 from app.modules.auth import sessions
-from app.modules.auth.schemas import LoginIn, RegisterIn
+from app.modules.auth.schemas import LoginIn
 from app.modules.users import repository as users_repo
 from app.modules.users.models import User
 
@@ -72,28 +72,6 @@ async def login(db: AsyncSession, data: LoginIn) -> tuple[User, str, str]:
             db, user, "Login", "User", "Вход в систему", branch=user.branch, entity_id=user.id
         )
     await db.commit()
-    access, refresh = issue_tokens(user)
-    return user, access, refresh
-
-
-async def register(db: AsyncSession, data: RegisterIn) -> tuple[User, str, str]:
-    """Самостоятельная регистрация — это ученик без филиала (филиал назначит администратор)."""
-    if await users_repo.get_by_email(db, data.email):
-        raise ApiError(409, "EMAIL_ALREADY_EXISTS", "Этот email уже зарегистрирован")
-    user = User(
-        email=data.email.lower(),
-        name=data.name.strip(),
-        password_hash=hash_password(data.password),
-        role="student",
-        language="ru",
-        theme="light",
-        xp=0,
-        is_blocked=False,
-        denied_sections=[],
-    )
-    db.add(user)
-    await db.commit()
-    await db.refresh(user)
     access, refresh = issue_tokens(user)
     return user, access, refresh
 

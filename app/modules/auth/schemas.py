@@ -12,14 +12,6 @@ class LoginIn(CamelModel):
     password: str = Field(min_length=1, max_length=200)
 
 
-class RegisterIn(CamelModel):
-    name: str = Field(min_length=2, max_length=120)
-    email: EmailStr
-    password: str
-
-    check_password = field_validator("password")(check_password_rules)
-
-
 class ForgotPasswordIn(CamelModel):
     email: EmailStr
 

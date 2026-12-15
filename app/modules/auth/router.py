@@ -15,7 +15,6 @@ from app.modules.auth.schemas import (
     AuthResult,
     ForgotPasswordIn,
     LoginIn,
-    RegisterIn,
     ResetPasswordIn,
 )
 from app.modules.users.schemas import to_user_out
@@ -49,13 +48,6 @@ def clear_refresh_cookie(response: Response) -> None:
 @router.post("/login", response_model=Envelope[AuthResult])
 async def login(data: LoginIn, response: Response, db: DB):
     user, access, refresh = await service.login(db, data)
-    set_refresh_cookie(response, refresh)
-    return ok(AuthResult(user=to_user_out(user), access_token=access))
-
-
-@router.post("/register", response_model=Envelope[AuthResult], status_code=201)
-async def register(data: RegisterIn, response: Response, db: DB):
-    user, access, refresh = await service.register(db, data)
     set_refresh_cookie(response, refresh)
     return ok(AuthResult(user=to_user_out(user), access_token=access))
 
