@@ -10,7 +10,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-donish_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-donish}
     ports:
-      - "5432:5432"
+      # 127.0.0.1 — база доступна только с этого компьютера, не из Wi-Fi
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -23,7 +24,8 @@ services:
     image: redis:7
     container_name: donish-redis
     ports:
-      - "6379:6379"
+      # 127.0.0.1 — Redis без пароля, поэтому только с этого компьютера
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -44,8 +46,8 @@ services:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY:-donish}
       MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-donish_dev_password}
     ports:
-      - "9000:9000" # API S3
-      - "9001:9001" # веб-консоль
+      - "127.0.0.1:9000:9000" # API S3
+      - "127.0.0.1:9001:9001" # веб-консоль
     volumes:
       - minio_data:/data
 

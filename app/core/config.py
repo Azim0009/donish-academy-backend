@@ -2,7 +2,13 @@
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+# секрет для разработки — он есть в репозитории, поэтому на сервере запрещён
+DEV_JWT_SECRET = "dev-secret-change-me-in-production-0123456789"
+SERVER_ENVS = ("staging", "production")
 
 
 class Settings(BaseSettings):
@@ -33,7 +39,7 @@ class Settings(BaseSettings):
 
     # --- Вход и токены ---
     # секрет для подписи JWT; на сервере — длинная случайная строка, только в .env
-    jwt_secret: str = "dev-secret-change-me-in-production-0123456789"
+    jwt_secret: str = DEV_JWT_SECRET
     access_token_minutes: int = 15
     refresh_token_days: int = 30
     # cookie с refresh-токеном: Secure — только по HTTPS (на сервере True)
@@ -49,6 +55,22 @@ class Settings(BaseSettings):
     # защита от подбора пароля
     login_max_attempts: int = 5
     login_block_minutes: int = 15
+
+    @model_validator(mode="after")
+    def server_must_be_safe(self) -> "Settings":
+        """На сервере не запускаемся с настройками разработки — лучше упасть сразу, чем работать небезопасно."""
+        if self.app_env not in SERVER_ENVS:
+            return self
+        problems = []
+        if self.jwt_secret == DEV_JWT_SECRET or len(self.jwt_secret) < 32:
+            problems.append("JWT_SECRET: задайте длинный случайный секрет (32+ символа)")
+        if not self.cookie_secure:
+            problems.append("COOKIE_SECURE=true: на сервере cookie только по HTTPS")
+        if self.postgres_password == "donish_dev_password":
+            problems.append("POSTGRES_PASSWORD: пароль разработки на сервере запрещён")
+        if problems:
+            raise ValueError("Небезопасные настройки для " + self.app_env + ": " + "; ".join(problems))
+        return self
 
     @property
     def database_url(self) -> str:

@@ -4,6 +4,7 @@ import uuid
 
 import pytest
 
+from app.core.config import settings
 from app.core.deps import ensure_branch
 from app.core.responses import ApiError
 from tests.conftest import PASSWORD, bearer, login, make_branch, make_user
@@ -95,8 +96,10 @@ async def test_self_register_is_disabled(client):
     assert res.status_code in (404, 405)
 
 
-async def test_forgot_and_reset_password(client, caplog):
+async def test_forgot_and_reset_password(client, caplog, monkeypatch):
     await make_user()
+    # ссылка пишется в лог только при разработке (APP_ENV=dev)
+    monkeypatch.setattr(settings, "app_env", "dev")
     assert (
         await client.post(f"{API}/auth/forgot-password", json={"email": "nobody@mail.tj"})
     ).status_code == 200
@@ -113,6 +116,25 @@ async def test_forgot_and_reset_password(client, caplog):
         f"{API}/auth/reset-password", json={"token": token, "password": "other12345"}
     )
     assert again.status_code == 400
+
+
+async def test_reset_link_not_logged_on_server(client, caplog, monkeypatch):
+    """На сервере ссылка сброса пароля в лог не попадает: по ней можно войти в аккаунт."""
+    await make_user()
+    monkeypatch.setattr(settings, "app_env", "production")
+    with caplog.at_level("WARNING", logger="app.auth"):
+        await client.post(f"{API}/auth/forgot-password", json={"email": "director@donish.tj"})
+    assert "/reset-password/" not in caplog.text
+
+
+def test_server_refuses_dev_settings():
+    """На сервере с секретом из репозитория бэкенд не запускается."""
+    from app.core.config import DEV_JWT_SECRET, Settings
+
+    with pytest.raises(ValueError, match="JWT_SECRET"):
+        Settings(app_env="production", jwt_secret=DEV_JWT_SECRET, cookie_secure=True, postgres_password="strong-pass")
+    ok = Settings(app_env="production", jwt_secret="x" * 48, cookie_secure=True, postgres_password="strong-pass")
+    assert ok.app_env == "production"
 
 
 # ---------- 3. Роли и права ----------

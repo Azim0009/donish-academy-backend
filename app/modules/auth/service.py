@@ -110,8 +110,10 @@ async def forgot_password(db: AsyncSession, email: str) -> None:
     token = secrets.token_urlsafe(32)
     await sessions.save_reset_token(token, user.id)
     link = f"{settings.frontend_url}/reset-password/{token}"
-    # TODO: отправка письма (этап уведомлений). Пока ссылка — в логах сервера.
-    log.warning("Ссылка для восстановления пароля %s: %s", user.email, link)
+    # TODO: отправка письма (этап уведомлений).
+    # Ссылка = вход в аккаунт, поэтому в лог её пишем ТОЛЬКО при разработке на своём компьютере.
+    if settings.app_env == "dev":
+        log.warning("Ссылка для восстановления пароля %s: %s", user.email, link)
 
 
 async def reset_password(db: AsyncSession, token: str, password: str) -> None:
