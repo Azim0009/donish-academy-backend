@@ -7,6 +7,7 @@
 """
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,10 +19,11 @@ from app.core.security import hash_password
 from app.modules.contracts import service as contracts
 from app.modules.audit import service as audit
 from app.modules.auth import sessions
+from app.modules.auth.keys import user_login_key
 from app.modules.groups import service as groups
 from app.modules.users import repository as users_repo
 from app.modules.users.models import ROLES, User, UserRole
-from app.modules.users.schemas import AccessIn, PersonUpdateIn, UserCreateIn
+from app.modules.users.schemas import AccessIn, PersonUpdateIn, UserCreateIn, UserListItem, to_list_item
 
 # кого директор может добавить и какие роли выдать (как DIRECTOR_ASSIGNABLE во фронтенде)
 DIRECTOR_ASSIGNABLE = ("administrator", "mentor", "accountant", "cleaner", "sales")
@@ -180,6 +182,8 @@ async def update_person(db: AsyncSession, actor: User, user: User, data: PersonU
     if data.password:
         # новый пароль — старые входы на всех устройствах больше не работают
         await sessions.end_all_sessions(user.id)
+        # и блок входа после неверных паролей снимается
+        await sessions.clear_fails(user_login_key(user))
     return user
 
 
@@ -243,3 +247,29 @@ SUPER_ASSIGNABLE = set(ROLES) - {"super_admin", "student"}
 def not_self(current: User, target: User) -> None:
     if current.id == target.id:
         raise forbidden("Свой аккаунт так менять нельзя")
+
+
+# ---------- Блок входа после неверных паролей ----------
+async def with_login_locks(users: list[User]) -> list[UserListItem]:
+    """Список для панели + у кого сейчас блок входа и до какого времени."""
+    keys = {u.id: user_login_key(u) for u in users}
+    left = await sessions.locked_until_map(list(set(keys.values())))
+    now = datetime.now(UTC)
+    items = []
+    for u in users:
+        item = to_list_item(u)
+        seconds = left.get(keys[u.id])
+        if seconds:
+            item.login_locked_until = now + timedelta(seconds=seconds)
+        items.append(item)
+    return items
+
+
+async def unlock_login(db: AsyncSession, actor: User, user: User) -> None:
+    """Администратор / директор снимает блок входа: можно входить сразу, попытки с нуля."""
+    await sessions.clear_fails(user_login_key(user))
+    audit.record(
+        db, actor, "Update", "User", f"Снят блок входа: {user.name}",
+        branch=user.branch, entity_id=user.id,
+    )
+    await db.commit()

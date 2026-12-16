@@ -1,7 +1,6 @@
 """Правила входа: проверка пароля, лимит попыток, токены, восстановление пароля."""
 
 import logging
-import re
 import secrets
 import uuid
 from datetime import UTC, datetime
@@ -9,6 +8,7 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.request_context import client_ip
 from app.core.responses import ApiError
 from app.core.security import (
     create_access_token,
@@ -19,6 +19,7 @@ from app.core.security import (
 )
 from app.modules.audit import service as audit
 from app.modules.auth import sessions
+from app.modules.auth.keys import is_phone_key, login_key, user_login_key
 from app.modules.auth.schemas import LoginIn
 from app.modules.users import repository as users_repo
 from app.modules.users.models import User
@@ -31,39 +32,55 @@ def _bad_login() -> ApiError:
     return ApiError(401, "UNAUTHORIZED", "Неверный логин или пароль")
 
 
+def _wait_text(seconds: int) -> str:
+    if seconds >= 3600:
+        hours = -(-seconds // 3600)
+        return f"{hours} ч"
+    return f"{-(-seconds // 60)} мин"
+
+
+def _locked(seconds: int) -> ApiError:
+    return ApiError(
+        429, "TOO_MANY_REQUESTS",
+        f"Вход временно заблокирован. Попробуйте через {_wait_text(seconds)} или обратитесь к администратору",
+    )
+
+
 def issue_tokens(user: User) -> tuple[str, str]:
     """(access, refresh) для пользователя."""
     refresh, _ = create_refresh_token(user.id)
     return create_access_token(user.id), refresh
 
 
-async def find_user_by_login(db: AsyncSession, raw: str) -> User | None:
-    """Ученик — по телефону, сотрудник — по логину или почте."""
-    is_phone = not re.search(r"[a-zа-я@]", raw, re.IGNORECASE)
-    if is_phone:
-        digits = re.sub(r"\D", "", raw)
-        if len(digits) < 9:
+async def find_user_by_login(db: AsyncSession, key: str) -> User | None:
+    """Ученик — по телефону, сотрудник — по почте. key — результат login_key()."""
+    if is_phone_key(key):
+        if len(key) < 9:
             return None
-        return await users_repo.get_student_by_phone(db, digits[-9:])
-    email = raw if "@" in raw else f"{raw}@{settings.staff_email_domain}"
-    return await users_repo.get_by_email(db, email)
+        return await users_repo.get_student_by_phone(db, key)
+    return await users_repo.get_by_email(db, key)
 
 
 async def login(db: AsyncSession, data: LoginIn) -> tuple[User, str, str]:
-    raw = data.login.strip().lower()
-    if await sessions.too_many_attempts(raw):
+    key = login_key(data.login)
+    ip = client_ip.get()
+    left = await sessions.lock_seconds(key)
+    if left:
+        raise _locked(left)
+    if await sessions.ip_blocked(ip):
         raise ApiError(
-            429,
-            "TOO_MANY_REQUESTS",
-            f"Слишком много попыток. Попробуйте через {settings.login_block_minutes} минут",
+            429, "TOO_MANY_REQUESTS",
+            f"Слишком много неверных попыток с этого устройства. Попробуйте через {settings.login_ip_window_minutes} минут",
         )
-    user = await find_user_by_login(db, raw)
+    user = await find_user_by_login(db, key)
     if user is None or not verify_password(data.password, user.password_hash):
-        await sessions.register_fail(raw)
+        locked = await sessions.register_fail(key, ip)
+        if locked:
+            raise _locked(locked)
         raise _bad_login()
     if user.is_blocked:
         raise ApiError(403, "ACCOUNT_BLOCKED", "Аккаунт заблокирован. Обратитесь к администратору")
-    await sessions.clear_fails(raw)
+    await sessions.clear_fails(key)
     # «был в сети» — для списков сотрудников
     user.last_active_at = datetime.now(UTC)
     # входы сотрудников — в журнал (входы учеников не пишем: их очень много)
@@ -124,4 +141,5 @@ async def reset_password(db: AsyncSession, token: str, password: str) -> None:
     user.password_hash = hash_password(password)
     await db.commit()
     await sessions.end_all_sessions(user.id)
-    await sessions.clear_fails((user.email or "").lower())
+    # после нового пароля — снимаем блок входа этого человека
+    await sessions.clear_fails(user_login_key(user))

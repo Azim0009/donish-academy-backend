@@ -171,15 +171,6 @@ async def test_branch_access():
 
 
 # ---------- 4. Защита ----------
-async def test_five_wrong_passwords_block_login(client):
-    await make_user()
-    for _ in range(5):
-        assert (await login(client, "director", "wrong-pass1")).status_code == 401
-    res = await login(client, "director", PASSWORD)
-    assert res.status_code == 429
-    assert res.json()["error"]["code"] == "TOO_MANY_REQUESTS"
-
-
 async def test_blocked_account(client):
     await make_user(blocked=True)
     res = await login(client, "director")

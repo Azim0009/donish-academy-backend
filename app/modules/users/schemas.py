@@ -104,6 +104,8 @@ class UserListItem(CamelModel):
     is_blocked: bool
     roles: list[str]
     denied_sections: list[str]
+    # вход временно заблокирован после неверных паролей (до этого времени); None — блока нет
+    login_locked_until: datetime | None = None
 
 
 def to_list_item(user: User) -> UserListItem:

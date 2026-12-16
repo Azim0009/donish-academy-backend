@@ -42,7 +42,7 @@ async def director_list(
     group_id: uuid.UUID | None = Query(None, alias="groupId"),
 ):
     users = await m.list_branch_users(db, director.branch_id, role, search, group_id)
-    return ok([to_list_item(u) for u in users])
+    return ok(await m.with_login_locks(users))
 
 
 @director_router.post(
@@ -61,7 +61,8 @@ async def director_get(user_id: uuid.UUID, director: Director, db: DB):
         select(Group).where(or_(Group.mentor_id == user.id, Group.id == user.group_id))
     )
     outs = await groups.groups_out(db, list(rows.scalars()))
-    return ok(UserCard(user=to_list_item(user), groups=[o.model_dump(by_alias=True) for o in outs]))
+    item = (await m.with_login_locks([user]))[0]
+    return ok(UserCard(user=item, groups=[o.model_dump(by_alias=True) for o in outs]))
 
 
 @director_router.patch("/{user_id}", response_model=Envelope[UserListItem])
@@ -84,6 +85,15 @@ async def director_block(user_id: uuid.UUID, director: Director, db: DB):
     user = await m.get_for_director(db, director, user_id)
     m.director_can_manage(user)
     return ok(to_list_item(await m.toggle_block(db, director, user)))
+
+
+@director_router.post("/{user_id}/unlock", response_model=Envelope[UserListItem])
+async def director_unlock(user_id: uuid.UUID, director: Director, db: DB):
+    """Снять блок входа после неверных паролей (сотрудник или ученик своего филиала)."""
+    user = await m.get_for_director(db, director, user_id)
+    m.director_can_manage(user)
+    await m.unlock_login(db, director, user)
+    return ok((await m.with_login_locks([user]))[0])
 
 
 @director_router.delete("/{user_id}", response_model=Envelope[None])

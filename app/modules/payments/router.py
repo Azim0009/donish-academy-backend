@@ -100,7 +100,7 @@ async def students(
     except ValueError:
         raise ApiError(422, "VALIDATION_ERROR", "Неверная группа") from None
     users = await management.list_branch_users(db, pay.branch_of(admin).id, "student", search, gid)
-    return ok([to_list_item(u) for u in users])
+    return ok(await management.with_login_locks(users))
 
 
 @admin_router.post("/students", response_model=Envelope[UserListItem], status_code=status.HTTP_201_CREATED)
@@ -128,6 +128,14 @@ async def student_password(student_id: uuid.UUID, data: PasswordIn, admin: Admin
     student = await pay.student_in_branch(db, admin, student_id)
     user = await management.update_person(db, admin, student, PersonUpdateIn(password=data.password))
     return ok(to_list_item(user))
+
+
+@admin_router.post("/students/{student_id}/unlock", response_model=Envelope[UserListItem])
+async def student_unlock(student_id: uuid.UUID, admin: Administrator, db: DB):
+    """Ученик попал в блок входа после неверных паролей — администратор снимает блок."""
+    student = await pay.student_in_branch(db, admin, student_id)
+    await management.unlock_login(db, admin, student)
+    return ok((await management.with_login_locks([student]))[0])
 
 
 @admin_router.get("/won-leads", response_model=Envelope[list[LeadOut]])

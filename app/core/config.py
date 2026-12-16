@@ -52,9 +52,15 @@ class Settings(BaseSettings):
     cookie_domain: str | None = None
     # логин сотрудника «azim» = почта «azim@donish.tj»
     staff_email_domain: str = "donish.tj"
-    # защита от подбора пароля
-    login_max_attempts: int = 5
-    login_block_minutes: int = 15
+    # защита от подбора пароля: ступеньки по login_step_attempts неверных паролей
+    #   3 ошибки → блок 10 минут, ещё 3 → 10 минут, ещё 3 → 1 день (всего 9 попыток)
+    login_step_attempts: int = 3
+    login_short_lock_minutes: int = 10
+    login_long_lock_hours: int = 24
+    login_steps: int = 3
+    # с одного IP — не больше стольких неверных паролей за login_ip_window_minutes (по любым логинам)
+    login_ip_max_attempts: int = 20
+    login_ip_window_minutes: int = 15
 
     @model_validator(mode="after")
     def server_must_be_safe(self) -> "Settings":

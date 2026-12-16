@@ -39,25 +39,86 @@ async def issued_before_reset(user_id: str, iat: float | None) -> bool:
     return value is not None and (iat or 0) < float(value)
 
 
-# ---------- Лимит попыток входа ----------
-def _fail_key(login: str) -> str:
-    return f"login_fail:{login}"
+# ---------- Лимит попыток входа (ступеньки) ----------
+# Всё по одному человеку хранится под его ключом (keys.login_key):
+#   login_fail:{key}     — ошибок в текущей ступеньке (0..2)
+#   login_strikes:{key}  — сколько блоков уже было (0, 1, 2)
+#   login_lock:{key}     — сам блок; Redis удалит его сам через 10 минут или 1 день
+# И отдельно по компьютеру:
+#   login_fail_ip:{ip}   — ошибок с этого IP по любым логинам за окно
+DAY = 86400
 
 
-async def too_many_attempts(login: str) -> bool:
-    count = await redis.get(_fail_key(login))
-    return count is not None and int(count) >= settings.login_max_attempts
+def _fail(key: str) -> str:
+    return f"login_fail:{key}"
 
 
-async def register_fail(login: str) -> None:
-    key = _fail_key(login)
-    count = await redis.incr(key)
-    if count == 1:
-        await redis.expire(key, settings.login_block_minutes * 60)
+def _strikes(key: str) -> str:
+    return f"login_strikes:{key}"
 
 
-async def clear_fails(login: str) -> None:
-    await redis.delete(_fail_key(login))
+def _lock(key: str) -> str:
+    return f"login_lock:{key}"
+
+
+def _ip(ip: str) -> str:
+    return f"login_fail_ip:{ip}"
+
+
+async def lock_seconds(key: str) -> int:
+    """Сколько секунд ещё действует блок входа (0 — блока нет)."""
+    ttl = await redis.ttl(_lock(key))
+    return max(ttl, 0)
+
+
+async def ip_blocked(ip: str) -> bool:
+    if not ip:
+        return False
+    value = await redis.get(_ip(ip))
+    return value is not None and int(value) >= settings.login_ip_max_attempts
+
+
+async def register_fail(key: str, ip: str = "") -> int:
+    """Неверный пароль. Если это была последняя попытка ступеньки — ставим блок.
+    Возвращает длину нового блока в секундах (0 — блока пока нет)."""
+    if ip:
+        count = await redis.incr(_ip(ip))
+        if count == 1:
+            await redis.expire(_ip(ip), settings.login_ip_window_minutes * 60)
+
+    fails = await redis.incr(_fail(key))
+    await redis.expire(_fail(key), DAY)
+    if fails < settings.login_step_attempts:
+        return 0
+
+    # ступенька закончилась: обнуляем ошибки и ставим блок
+    await redis.delete(_fail(key))
+    strikes = await redis.incr(_strikes(key))
+    await redis.expire(_strikes(key), DAY)
+    if strikes >= settings.login_steps:
+        seconds = settings.login_long_lock_hours * 3600
+        await redis.delete(_strikes(key))  # после суточного блока — всё с начала
+    else:
+        seconds = settings.login_short_lock_minutes * 60
+    await redis.set(_lock(key), "1", ex=seconds)
+    return seconds
+
+
+async def clear_fails(key: str) -> None:
+    """Правильный вход, новый пароль или «Снять блок» — всё с нуля.
+    Счётчик IP не трогаем: иначе можно войти в свой аккаунт и снова перебирать чужие."""
+    await redis.delete(_fail(key), _strikes(key), _lock(key))
+
+
+async def locked_until_map(keys: list[str]) -> dict[str, int]:
+    """{ключ: секунд до конца блока} — только для тех, у кого блок есть. Для списков."""
+    if not keys:
+        return {}
+    pipe = redis.pipeline()
+    for k in keys:
+        pipe.ttl(_lock(k))
+    ttls = await pipe.execute()
+    return {k: t for k, t in zip(keys, ttls, strict=True) if t and t > 0}
 
 
 # ---------- Восстановление пароля ----------
