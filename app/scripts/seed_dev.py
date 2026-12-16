@@ -29,6 +29,7 @@ from app.modules.branches.models import Branch
 from app.modules.groups.models import Group
 from app.modules.learning.models import CourseModule, Track
 from app.modules.live.models import LiveSession
+from app.modules.partners.models import Partner
 from app.scripts.seed_learning import seed_learning
 from app.modules.users import repository as users_repo
 from app.modules.users.models import User, UserRole
@@ -214,6 +215,25 @@ async def seed_live(db, group: Group, track: Track) -> None:
     await db.flush()
 
 
+async def ensure_partner_profiles(db) -> int:
+    """Партнёр = пользователь (вход) + профиль партнёра (кабинет). Без профиля кабинет отвечает 403.
+    Создаём недостающие профили. Существующие не трогаем. Возвращает, сколько создано."""
+    have = set((await db.execute(select(Partner.user_id))).scalars())
+    users = (await db.execute(select(User).where(User.role == "partner"))).scalars()
+    created = 0
+    for user in users:
+        if user.id in have:
+            continue
+        code = (user.email or str(user.id)).split("@")[0].replace(".", "-")[:26]
+        while await db.scalar(select(Partner.id).where(Partner.code == code)):
+            code = f"{code[:24]}-{created + 2}"
+        db.add(Partner(user_id=user.id, code=code, specialty="UX/UI дизайн", bio="",
+                       share_percent=30, is_active=True, clicks=0))
+        await db.flush()
+        created += 1
+    return created
+
+
 async def main() -> None:
     if settings.app_env == "production":
         raise SystemExit("Демо-данные на production не создаются")
@@ -294,6 +314,9 @@ async def main() -> None:
         # --- ученики Душанбе: 46, двое заблокированы ---
         for i in range(46):
             await add("student", branches["Душанбе"], blocked=i in (13, 37), **people.next("student"))
+
+        # --- профиль партнёра для демо-партнёров (без него кабинет партнёра не открывается) ---
+        created["partners"] = await ensure_partner_profiles(db)
 
         # --- курсы, модули и уроки ---
         created["tracks"] = await seed_learning(db, branches["Душанбе"].id)
