@@ -152,9 +152,13 @@ async def my_track(db: AsyncSession, user: User) -> Track | None:
     """Курс ученика: курс его группы. Нет группы — первый включённый курс его филиала с модулями."""
     if user.group is not None:
         return await db.get(Track, user.group.track_id)
-    query = select(Track).where(Track.is_active.is_(True)).order_by(Track.created_at)
-    if user.branch_id is not None:
-        query = query.where(Track.branch_id == user.branch_id)
+    if user.branch_id is None:
+        return None  # без филиала курса нет (партнёр, SuperAdmin)
+    query = (
+        select(Track)
+        .where(Track.is_active.is_(True), Track.branch_id == user.branch_id)
+        .order_by(Track.created_at)
+    )
     tracks = (await db.execute(query)).scalars()
     for track in tracks:
         if await db.scalar(select(CourseModule.id).where(CourseModule.track_id == track.id).limit(1)):

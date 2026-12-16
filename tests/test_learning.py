@@ -208,3 +208,27 @@ async def test_director_deletes_course_without_groups(client):
     assert (await client.delete(url, headers=hd)).status_code == 200
     assert (await client.get(f"{D}/tracks", headers=hd)).json()["data"] == []
     assert (await client.get(f"{D}/lessons/{c['l1']['id']}", headers=hd)).status_code == 404
+
+
+async def test_partner_never_sees_company_courses(client):
+    """Партнёр видит только свои курсы. Курсы компании — нет, даже если он прикреплён к филиалу."""
+    branch = await make_branch()
+    hd = await headers(client, "director@donish.tj", "director", branch)
+    c = await build_course(client, hd)
+    await make_user("superadmin@donish.tj", "super_admin")
+    hs = bearer((await login(client, "superadmin")).json()["data"]["accessToken"])
+    await client.patch(f"/api/v1/superadmin/tracks/{c['track']['id']}", json={"isActive": True}, headers=hs)
+
+    # ученик филиала курс видит (проверяем, что курс вообще доступен)
+    await make_user(None, "student", phone="+992900000001", branch=branch)
+    hst = bearer((await login(client, "900000001")).json()["data"]["accessToken"])
+    assert len((await client.get("/api/v1/tracks", headers=hst)).json()["data"]) == 1
+
+    # партнёр без филиала (онлайн) и партнёр в филиале (офлайн) — курсов компании не видят
+    await make_user("online.partner@donish.tj", "partner")
+    await make_user("offline.partner@donish.tj", "partner", branch=branch)
+    for who in ("online.partner", "offline.partner"):
+        hp = bearer((await login(client, who)).json()["data"]["accessToken"])
+        assert (await client.get("/api/v1/tracks", headers=hp)).json()["data"] == []
+        assert (await client.get(f"/api/v1/tracks/{c['track']['id']}", headers=hp)).status_code == 404
+        assert (await client.get(f"/api/v1/lessons/{c['l1']['id']}", headers=hp)).status_code == 404

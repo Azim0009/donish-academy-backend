@@ -16,18 +16,17 @@ async def test_contract_created_with_new_mentor(client):
     _, hd = await person(client, "director@donish.tj", "director", branch)
     _, hs = await person(client, "superadmin@donish.tj", "super_admin")
 
-    # директор меняет шаблон ментора — новые договоры по новому тексту
+    # директор шаблоны только видит; менять их не может (шаблоны общие для всей сети)
     tpls = (await client.get(f"{D}/contract-templates", headers=hd)).json()["data"]
     assert sorted(t["role"] for t in tpls) == ["administrator", "mentor"]
     mentor_tpl = next(t for t in tpls if t["role"] == "mentor")
     body = "Договор с {{fullName}}, филиал {{branch}}, телефон {{phone}}. Текст договора."
-    res = await client.put(f"{D}/contract-templates/{mentor_tpl['id']}", json={"title": "Договор ментора", "body": body}, headers=hd)
-    assert res.status_code == 200, res.text
+    res = await client.put(f"{D}/contract-templates/{mentor_tpl['id']}", json={"title": "Чужой текст", "body": body}, headers=hd)
+    assert res.status_code in (404, 405)
 
-    # шаблон директора меняет только SuperAdmin
-    all_tpls = (await client.get(f"{S}/contract-templates", headers=hs)).json()["data"]
-    director_tpl = next(t for t in all_tpls if t["role"] == "director")
-    assert (await client.put(f"{D}/contract-templates/{director_tpl['id']}", json={"title": "x" * 5, "body": body}, headers=hd)).status_code == 403
+    # шаблон меняет SuperAdmin — новые договоры во всех филиалах по его тексту
+    res = await client.put(f"{S}/contract-templates/{mentor_tpl['id']}", json={"title": "Договор ментора", "body": body}, headers=hs)
+    assert res.status_code == 200, res.text
 
     new = {"name": "Акмал Ментор", "login": "akmal", "phone": "+992 90 123 45 67",
            "role": "mentor", "password": "secret123"}

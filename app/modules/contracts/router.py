@@ -79,9 +79,8 @@ async def director_templates(_: Director, db: DB):
     return ok([TemplateOut.model_validate(t) for t in rows])
 
 
-@director_router.put("/contract-templates/{template_id}", response_model=Envelope[TemplateOut])
-async def director_update_template(template_id: uuid.UUID, data: TemplateIn, me: Director, db: DB):
-    return ok(TemplateOut.model_validate(await s.update_template(db, me, template_id, data.title, data.body, DIRECTOR_ROLES)))
+# Шаблоны договоров общие для всей сети — меняет только SuperAdmin.
+# Директор шаблоны только видит; договоры его людей создаются по ним сами.
 
 
 @director_router.get("/contracts", response_model=Envelope[list[ContractOut]])

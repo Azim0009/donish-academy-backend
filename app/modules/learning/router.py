@@ -129,6 +129,24 @@ async def director_save_lesson(lesson_id: uuid.UUID, data: LessonUpdateIn, direc
 student_router = APIRouter(tags=["обучение"])
 
 
+# «ничей» филиал: такого филиала нет — фильтр по нему отдаёт пустой список и 404
+NO_BRANCH = uuid.UUID(int=0)
+
+
+def course_branch(user: User) -> uuid.UUID | None:
+    """Курсы какого филиала видит человек.
+
+    None (все филиалы) — только SuperAdmin. Партнёр курсы компании не видит никогда,
+    даже если прикреплён к филиалу. Остальные — только свой филиал; нет филиала — ничего.
+    Нельзя, чтобы «нет филиала» значило «все филиалы».
+    """
+    if user.role == "super_admin":
+        return None
+    if user.role == "partner" or user.branch_id is None:
+        return NO_BRANCH
+    return user.branch_id
+
+
 async def modules_with_progress(db, user: User, track) -> tuple[list[ModuleOut], list]:
     """Модули курса со статусами этого ученика (пройден / идёт / закрыт)."""
     db_modules = await s.list_modules(db, track.id)
@@ -147,17 +165,17 @@ async def track_with_progress(db, user: User, track) -> TrackOut:
 
 @student_router.get("/tracks", response_model=Envelope[list[TrackOut]])
 async def tracks(user: CurrentUser, db: DB):
-    return ok([await track_with_progress(db, user, t) for t in await s.list_tracks(db, only_active=True, branch_id=user.branch_id)])
+    return ok([await track_with_progress(db, user, t) for t in await s.list_tracks(db, only_active=True, branch_id=course_branch(user))])
 
 
 @student_router.get("/tracks/{track_id}", response_model=Envelope[TrackOut])
 async def track(track_id: uuid.UUID, user: CurrentUser, db: DB):
-    return ok(await track_with_progress(db, user, await s.get_track(db, track_id, only_active=True, branch_id=user.branch_id)))
+    return ok(await track_with_progress(db, user, await s.get_track(db, track_id, only_active=True, branch_id=course_branch(user))))
 
 
 @student_router.get("/tracks/{track_id}/modules", response_model=Envelope[list[ModuleOut]])
 async def modules(track_id: uuid.UUID, user: CurrentUser, db: DB):
-    track = await s.get_track(db, track_id, only_active=True, branch_id=user.branch_id)
+    track = await s.get_track(db, track_id, only_active=True, branch_id=course_branch(user))
     outs, _ = await modules_with_progress(db, user, track)
     return ok(outs)
 
@@ -167,7 +185,7 @@ async def open_lesson(db, user: User, lesson_id: uuid.UUID):
     lesson = await s.get_lesson(db, lesson_id)
     module = await s.get_module(db, lesson.module_id)
     # курс выключен или чужого филиала — урока «нет»
-    await s.get_track(db, module.track_id, only_active=True, branch_id=user.branch_id)
+    await s.get_track(db, module.track_id, only_active=True, branch_id=course_branch(user))
     await pr.ensure_unlocked(db, user, lesson)
     return lesson
 
