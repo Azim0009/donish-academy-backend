@@ -111,3 +111,53 @@ class LessonProgress(IdMixin, TimestampMixin, Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # сколько Doll получено за урок
     xp_earned: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# ---------- Черновики ментора (этап C): ученики их не видят, пока директор не примет ----------
+# Статусы черновика: draft — ментор ещё работает; pending — отправлен на проверку;
+# returned — директор вернул с комментарием.
+class ModuleDraft(IdMixin, TimestampMixin, Base):
+    """Новый модуль, который предложил ментор. После «Принято» станет настоящим модулем."""
+
+    __tablename__ = "module_drafts"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    title: Mapped[str] = mapped_column(String(150))
+    description: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(10), default="draft")
+    comment: Mapped[str] = mapped_column(Text, default="")
+
+    lessons: Mapped[list["LessonDraft"]] = relationship(
+        back_populates="draft_module", cascade="all, delete-orphan", lazy="selectin",
+        order_by="LessonDraft.created_at",
+    )
+
+
+class LessonDraft(IdMixin, TimestampMixin, Base):
+    """Урок от ментора, который ждёт проверки.
+
+    lesson_id — правка уже принятого урока (ученики пока видят старую версию);
+    module_id — новый урок в существующем модуле; draft_module_id — новый урок в новом модуле.
+    """
+
+    __tablename__ = "lesson_drafts"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    lesson_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("lessons.id", ondelete="CASCADE"), unique=True
+    )
+    module_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("course_modules.id", ondelete="CASCADE"))
+    draft_module_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("module_drafts.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(150))
+    duration_minutes: Mapped[int] = mapped_column(Integer, default=120)
+    theory_content: Mapped[str] = mapped_column(Text, default="")
+    video_url: Mapped[str] = mapped_column(String(500), default="")
+    example_code: Mapped[dict] = mapped_column(JSON, default=dict)
+    exercise: Mapped[dict | None] = mapped_column(JSON)
+    quiz: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(10), default="draft")
+    comment: Mapped[str] = mapped_column(Text, default="")
+
+    draft_module: Mapped[ModuleDraft | None] = relationship(back_populates="lessons")

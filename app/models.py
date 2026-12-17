@@ -7,7 +7,7 @@ from app.core.database import Base
 from app.modules.audit.models import AuditLog
 from app.modules.branches.models import Branch
 from app.modules.groups.models import Group
-from app.modules.learning.models import CourseModule, Lesson, LessonProgress, Track
+from app.modules.learning.models import CourseModule, Lesson, LessonDraft, LessonProgress, ModuleDraft, Track
 from app.modules.live.models import LiveSession
 from app.modules.requests.models import CrossRequest
 from app.modules.assessment.models import ExtraExam, Submission, WeekScore

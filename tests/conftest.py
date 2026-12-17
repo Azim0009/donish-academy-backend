@@ -82,7 +82,7 @@ async def database():
 async def clean(database):
     """Каждый тест начинается с пустых таблиц и пустого Redis."""
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE reminders_sent, ai_questions, partner_students, partner_lessons, partner_modules, partner_courses, partners, contracts, contract_templates, platform_settings, branch_reports, inventory_checks, inventory_items, accountant_reports, expense_entries, lead_notes, leads, task_comments, tasks, notifications, payments, submissions, week_scores, extra_exams, requests, live_sessions, lesson_progress, groups, lessons, course_modules, tracks, audit_logs, user_roles, users, branches CASCADE"))
+        await conn.execute(text("TRUNCATE lesson_drafts, module_drafts, reminders_sent, ai_questions, partner_students, partner_lessons, partner_modules, partner_courses, partners, contracts, contract_templates, platform_settings, branch_reports, inventory_checks, inventory_items, accountant_reports, expense_entries, lead_notes, leads, task_comments, tasks, notifications, payments, submissions, week_scores, extra_exams, requests, live_sessions, lesson_progress, groups, lessons, course_modules, tracks, audit_logs, user_roles, users, branches CASCADE"))
     await redis.flushdb()
     yield
 

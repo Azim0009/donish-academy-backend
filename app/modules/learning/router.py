@@ -17,9 +17,12 @@ from app.core.responses import ApiError, Envelope, ok
 from app.modules.groups import service as groups
 from app.modules.learning import progress as pr
 from app.modules.live import service as live
+from app.modules.learning import drafts
 from app.modules.learning import service as s
 from app.modules.assessment.models import Submission
 from app.modules.learning.schemas import (
+    BuilderTrackOut,
+    SubmitOut,
     BranchStudents,
     CodeFiles,
     CompleteOut,
@@ -255,13 +258,63 @@ async def mentor_lesson(db, mentor: User, lesson_id: uuid.UUID):
 
 @mentor_router.get("/lessons/{lesson_id}", response_model=Envelope[LessonOut])
 async def mentor_get_lesson(lesson_id: uuid.UUID, mentor: Mentor, db: DB):
-    return ok(await s.lesson_out(db, await mentor_lesson(db, mentor, lesson_id)))
+    """Урок курса группы; если ментор его правит — с правками (они ждут проверки)."""
+    return ok(await drafts.lesson_for_mentor(db, await mentor_lesson(db, mentor, lesson_id)))
 
 
 @mentor_router.put("/lessons/{lesson_id}", response_model=Envelope[LessonOut])
 async def mentor_save_lesson(lesson_id: uuid.UUID, data: LessonUpdateIn, mentor: Mentor, db: DB):
-    await mentor_lesson(db, mentor, lesson_id)
-    return ok(await s.lesson_out(db, await s.update_lesson(db, mentor, lesson_id, data)))
+    """Правка ментора уходит в черновик: ученики видят старую версию, пока директор не примет."""
+    lesson = await mentor_lesson(db, mentor, lesson_id)
+    return ok(await drafts.save_lesson_edit(db, mentor, lesson, data))
+
+
+# ---------- Ментор: конструктор курса — новые модули и уроки (этап C) ----------
+@mentor_router.get("/course-builder", response_model=Envelope[list[BuilderTrackOut]])
+async def mentor_builder(mentor: Mentor, db: DB):
+    """Курсы групп ментора: принятые модули и уроки + его черновики и правки."""
+    return ok(await drafts.builder(db, mentor))
+
+
+@mentor_router.post("/tracks/{track_id}/modules", response_model=Envelope[None], status_code=status.HTTP_201_CREATED)
+async def mentor_add_module(track_id: uuid.UUID, data: ModuleCreateIn, mentor: Mentor, db: DB):
+    await drafts.add_module(db, mentor, track_id, data)
+    return ok(None)
+
+
+@mentor_router.post("/modules/{module_id}/lessons", response_model=Envelope[LessonOut], status_code=status.HTTP_201_CREATED)
+async def mentor_add_lesson(module_id: uuid.UUID, data: LessonCreateIn, mentor: Mentor, db: DB):
+    """module_id — принятый модуль или черновик модуля."""
+    return ok(await drafts.draft_out(db, await drafts.add_lesson(db, mentor, module_id, data)))
+
+
+@mentor_router.get("/draft-lessons/{draft_id}", response_model=Envelope[LessonOut])
+async def mentor_get_draft(draft_id: uuid.UUID, mentor: Mentor, db: DB):
+    return ok(await drafts.draft_out(db, await drafts.get_draft(db, mentor, draft_id)))
+
+
+@mentor_router.put("/draft-lessons/{draft_id}", response_model=Envelope[LessonOut])
+async def mentor_save_draft(draft_id: uuid.UUID, data: LessonUpdateIn, mentor: Mentor, db: DB):
+    return ok(await drafts.save_draft(db, mentor, await drafts.get_draft(db, mentor, draft_id), data))
+
+
+@mentor_router.delete("/draft-lessons/{draft_id}", response_model=Envelope[None])
+async def mentor_delete_draft(draft_id: uuid.UUID, mentor: Mentor, db: DB):
+    """Удалить новый урок-черновик или отменить правку урока (id принятого урока)."""
+    await drafts.delete_draft_lesson(db, mentor, draft_id)
+    return ok(None)
+
+
+@mentor_router.delete("/draft-modules/{module_id}", response_model=Envelope[None])
+async def mentor_delete_draft_module(module_id: uuid.UUID, mentor: Mentor, db: DB):
+    await drafts.delete_draft_module(db, mentor, module_id)
+    return ok(None)
+
+
+@mentor_router.post("/tracks/{track_id}/submit", response_model=Envelope[SubmitOut])
+async def mentor_submit(track_id: uuid.UUID, mentor: Mentor, db: DB):
+    """Отправить директору всё новое и изменённое по курсу."""
+    return ok(SubmitOut(sent=await drafts.submit(db, mentor, track_id)))
 
 
 # ---------- SuperAdmin ----------

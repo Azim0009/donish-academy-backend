@@ -105,6 +105,11 @@ class LessonOut(CamelModel):
     next_lesson_id: uuid.UUID | None
     # последняя отправка домашки этим учеником (только для ученика), иначе null
     my_submission: "MySubmissionOut | None" = None
+    # для ментора: правки на проверке у директора (None — правок нет)
+    review_status: str | None = None
+    review_comment: str = ""
+    # это новый урок-черновик ментора (ещё не принят директором)
+    is_draft: bool = False
 
 
 class MySubmissionOut(CamelModel):
@@ -239,3 +244,43 @@ class CompleteOut(CamelModel):
 
 
 LessonOut.model_rebuild()
+
+
+# ---------- Конструктор ментора: курс + его черновики (этап C) ----------
+class BuilderLessonOut(CamelModel):
+    id: uuid.UUID
+    # lesson — принятый урок; draft — новый урок ментора (ученики не видят)
+    kind: str
+    title: str
+    order: int
+    # approved — принят; draft / pending / returned — состояние черновика или правки
+    status: str
+    # у принятого урока есть правки, которые ждут проверки
+    has_changes: bool = False
+    comment: str = ""
+
+
+class BuilderModuleOut(CamelModel):
+    id: uuid.UUID
+    kind: str  # module — принятый модуль; draft — новый модуль ментора
+    title: str
+    description: str
+    order: int
+    status: str
+    comment: str = ""
+    lessons: list[BuilderLessonOut]
+
+
+class BuilderTrackOut(CamelModel):
+    id: uuid.UUID
+    title: str
+    # директор дал доступ «может создавать уроки»
+    can_create: bool
+    # сколько черновиков ментор ещё не отправил / сколько ждёт проверки
+    to_send: int
+    pending: int
+    modules: list[BuilderModuleOut]
+
+
+class SubmitOut(CamelModel):
+    sent: int
