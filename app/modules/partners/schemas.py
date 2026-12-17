@@ -90,7 +90,8 @@ class CoursePatchIn(CamelModel):
     price_monthly: int | None = Field(None, ge=50, le=10_000)
     duration_months: int | None = Field(None, ge=1, le=12)
     lessons_count: int | None = Field(None, ge=1, le=200)
-    status: str | None = Field(None, pattern="^(draft|published)$")
+    # сам партнёр может только снять курс с публикации; опубликовать — через проверку
+    status: str | None = Field(None, pattern="^draft$")
 
     no_html = field_validator("title", "description")(check_no_html)
 
@@ -106,6 +107,7 @@ class CourseOut(CamelModel):
     duration_months: int
     lessons_count: int
     status: str
+    review_comment: str = ""
     students_count: int = 0
     created_at: datetime
 
@@ -136,6 +138,18 @@ class PModuleOut(CamelModel):
 class Builder(CamelModel):
     course: CourseOut
     modules: list[PModuleOut]
+
+
+class ReviewCourseOut(CamelModel):
+    """Курс партнёра на проверке: у SuperAdmin (онлайн) или директора филиала (офлайн)."""
+
+    course: CourseOut
+    partner_name: str
+    modules: list[PModuleOut]
+
+
+class ReturnCourseIn(CamelModel):
+    comment: str = Field(min_length=3, max_length=1000)
 
 
 class LessonCreateIn(CamelModel):

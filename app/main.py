@@ -46,6 +46,7 @@ from app.modules.ai.router import router as ai_router
 from app.modules.partners.router import partner_router
 from app.modules.reminders.service import reminders_loop
 from app.modules.partners.router import super_router as super_partners_router
+from app.modules.partners.router import review_router as partner_review_router
 from app.modules.learning.router import student_router as learning_router
 from app.modules.learning.router import super_router as super_learning_router
 from app.modules.users.manage_router import director_router as director_users_router
@@ -123,6 +124,7 @@ api.include_router(super_contracts_router)
 api.include_router(ai_router)
 api.include_router(partner_router)
 api.include_router(super_partners_router)
+api.include_router(partner_review_router)
 app.include_router(api)
 
 # открытые файлы (фото филиала). Паспорта лежат в private/ и сюда не попадают

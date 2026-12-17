@@ -11,6 +11,7 @@ from app.core.responses import ApiError
 from app.modules.branches.models import Branch
 from app.core.security import hash_password
 from app.modules.audit import service as audit
+from app.modules.notifications.service import notify
 from app.modules.learning.schemas import CodeFiles, ExerciseData, LessonOut, LessonSummary, LessonUpdateIn, QuizQuestion
 from app.modules.learning.service import clean_exercise, clean_quiz
 from app.modules.partners.models import Partner, PartnerCourse, PartnerLesson, PartnerModule, PartnerStudent
@@ -21,6 +22,7 @@ from app.modules.partners.schemas import (
     PartnerCreateIn,
     PartnerOut,
     PModuleOut,
+    ReviewCourseOut,
     StudentOut,
 )
 from app.modules.users import repository as users_repo
@@ -133,7 +135,8 @@ async def course_out(db: AsyncSession, c: PartnerCourse) -> CourseOut:
     return CourseOut(
         id=c.id, partner_id=c.partner_id, title=c.title, description=c.description, level=c.level,
         format=c.format, price_monthly=c.price_monthly, duration_months=c.duration_months,
-        lessons_count=c.lessons_count, status=c.status, students_count=students, created_at=c.created_at,
+        lessons_count=c.lessons_count, status=c.status, review_comment=c.review_comment or "",
+        students_count=students, created_at=c.created_at,
     )
 
 
@@ -159,9 +162,14 @@ async def create_course(db: AsyncSession, p: Partner, data: CourseIn) -> Partner
 
 async def patch_course(db: AsyncSession, p: Partner, course_id: uuid.UUID, data: CoursePatchIn) -> PartnerCourse:
     c = await my_course(db, p, course_id)
-    for k, v in data.model_dump(exclude_unset=True).items():
-        if v is not None:
-            setattr(c, k, v.strip() if isinstance(v, str) else v)
+    fields = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v is not None}
+    unpublish = fields.pop("status", None) == "draft"
+    for k, v in fields.items():
+        setattr(c, k, v.strip() if isinstance(v, str) else v)
+    if unpublish:
+        c.status = "draft"
+    elif fields:
+        await changed(db, c.id)
     await db.commit()
     await db.refresh(c)
     return c
@@ -177,6 +185,119 @@ async def delete_course(db: AsyncSession, p: Partner, course_id: uuid.UUID) -> N
         raise ApiError(409, "CONFLICT", "На курсе есть ученики — снимите его с публикации вместо удаления")
     await db.delete(c)  # модули и уроки удалятся вместе с курсом
     await db.commit()
+
+
+# ---------- Проверка курса ----------
+# Онлайн-партнёр (без филиала) → проверяет SuperAdmin; офлайн → директор его филиала.
+async def reviewers(db: AsyncSession, p: Partner) -> tuple[list[uuid.UUID], str]:
+    user = await db.get(User, p.user_id)
+    if user.branch_id is None:
+        q = select(User.id).where(User.role == "super_admin", User.is_blocked.is_(False))
+        return list((await db.execute(q)).scalars()), "/super-admin/partner-review"
+    q = select(User.id).where(User.branch_id == user.branch_id, User.role == "director")
+    return list((await db.execute(q)).scalars()), "/director/review"
+
+
+async def changed(db: AsyncSession, course_id: uuid.UUID) -> None:
+    """Партнёр изменил опубликованный курс — курс снова уходит на проверку."""
+    c = await db.get(PartnerCourse, course_id)
+    if c.status != "published":
+        return
+    c.status, c.review_comment = "pending", ""
+    p = await db.get(Partner, c.partner_id)
+    ids, link = await reviewers(db, p)
+    user = await db.get(User, p.user_id)
+    notify(db, ids, "Курс партнёра изменён", f"{user.name} изменил(а) курс «{c.title}». Проверьте снова.", link=link)
+
+
+async def submit_course(db: AsyncSession, p: Partner, course_id: uuid.UUID) -> PartnerCourse:
+    c = await my_course(db, p, course_id)
+    if c.status in ("pending", "published"):
+        raise ApiError(409, "CONFLICT", "Курс уже на проверке или опубликован")
+    has_lessons = await db.scalar(
+        select(func.count()).select_from(PartnerLesson)
+        .join(PartnerModule, PartnerModule.id == PartnerLesson.module_id)
+        .where(PartnerModule.course_id == c.id)
+    )
+    if not has_lessons:
+        raise ApiError(422, "VALIDATION_ERROR", "Добавьте хотя бы один урок перед отправкой")
+    c.status, c.review_comment = "pending", ""
+    ids, link = await reviewers(db, p)
+    user = await db.get(User, p.user_id)
+    notify(db, ids, "Курс партнёра на проверку", f"{user.name} отправил(а) курс «{c.title}».", link=link)
+    await db.commit()
+    await db.refresh(c)
+    return c
+
+
+def is_super(user: User) -> bool:
+    """У мульти-роли SuperAdmin важнее: он проверяет онлайн-партнёров."""
+    return "super_admin" in user.all_roles
+
+
+async def review_scope(db: AsyncSession, reviewer: User, c: PartnerCourse) -> Partner:
+    """Чужой курс не виден: SuperAdmin — только онлайн-партнёры, директор — офлайн своего филиала."""
+    p = await db.get(Partner, c.partner_id)
+    partner_user = await db.get(User, p.user_id)
+    if is_super(reviewer):
+        allowed = partner_user.branch_id is None
+    else:
+        allowed = partner_user.branch_id is not None and partner_user.branch_id == reviewer.branch_id
+    if not allowed:
+        raise ApiError(404, "ENTITY_NOT_FOUND", "Курс не найден")
+    return p
+
+
+async def review_out(db: AsyncSession, c: PartnerCourse, p: Partner) -> "ReviewCourseOut":
+    user = await db.get(User, p.user_id)
+    return ReviewCourseOut(course=await course_out(db, c), partner_name=user.name, modules=await modules(db, c.id))
+
+
+async def review_queue(db: AsyncSession, reviewer: User) -> list["ReviewCourseOut"]:
+    q = (
+        select(PartnerCourse, Partner)
+        .join(Partner, Partner.id == PartnerCourse.partner_id)
+        .join(User, User.id == Partner.user_id)
+        .where(PartnerCourse.status == "pending")
+        .order_by(PartnerCourse.updated_at)
+    )
+    q = q.where(User.branch_id.is_(None)) if is_super(reviewer) else q.where(User.branch_id == reviewer.branch_id)
+    return [await review_out(db, c, p) for c, p in (await db.execute(q)).all()]
+
+
+async def review_course(db: AsyncSession, reviewer: User, course_id: uuid.UUID) -> tuple[PartnerCourse, Partner]:
+    c = await db.get(PartnerCourse, course_id)
+    if c is None:
+        raise ApiError(404, "ENTITY_NOT_FOUND", "Курс не найден")
+    return c, await review_scope(db, reviewer, c)
+
+
+async def review_lesson(db: AsyncSession, reviewer: User, lesson_id: uuid.UUID) -> LessonOut:
+    lesson = await db.get(PartnerLesson, lesson_id)
+    m = await db.get(PartnerModule, lesson.module_id) if lesson else None
+    if m is None:
+        raise ApiError(404, "ENTITY_NOT_FOUND", "Урок не найден")
+    await review_course(db, reviewer, m.course_id)
+    return lesson_out(lesson, m)
+
+
+async def decide(db: AsyncSession, reviewer: User, course_id: uuid.UUID, comment: str | None) -> PartnerCourse:
+    """comment=None → «Принято» (опубликован); иначе «Вернуть» с комментарием."""
+    c, p = await review_course(db, reviewer, course_id)
+    if c.status != "pending":
+        raise ApiError(409, "CONFLICT", "Курс не на проверке")
+    link = f"/partner/courses/{c.id}"
+    if comment is None:
+        c.status, c.review_comment = "published", ""
+        notify(db, p.user_id, f"Принято: {c.title}", "Курс опубликован.", kind="success", link=link)
+        audit.record(db, reviewer, "Update", "PartnerCourse", f"Курс партнёра принят: «{c.title}»", entity_id=c.id)
+    else:
+        c.status, c.review_comment = "returned", comment.strip()
+        notify(db, p.user_id, f"Вернули на доработку: {c.title}", comment.strip(), kind="warning", link=link)
+        audit.record(db, reviewer, "Update", "PartnerCourse", f"Курс партнёра возвращён: «{c.title}»", entity_id=c.id)
+    await db.commit()
+    await db.refresh(c)
+    return c
 
 
 # ---------- Модули и уроки ----------
@@ -214,6 +335,7 @@ async def add_module(db: AsyncSession, p: Partner, course_id: uuid.UUID, title: 
     last = await db.scalar(select(func.max(PartnerModule.position)).where(PartnerModule.course_id == c.id))
     m = PartnerModule(course_id=c.id, title=title.strip(), description=description.strip(), position=(last or 0) + 1)
     db.add(m)
+    await changed(db, m.course_id)
     await db.commit()
     await db.refresh(m)
     return m
@@ -226,6 +348,7 @@ async def reorder(db: AsyncSession, p: Partner, course_id: uuid.UUID, ids: list[
         raise ApiError(400, "VALIDATION_ERROR", "Неверный порядок модулей")
     for i, mid in enumerate(ids, 1):
         mods[mid].position = i
+    await changed(db, c.id)
     await db.commit()
 
 
@@ -243,6 +366,7 @@ async def patch_module(db: AsyncSession, p: Partner, module_id: uuid.UUID, title
         m.title = title.strip()
     if description is not None:
         m.description = description.strip()
+    await changed(db, m.course_id)
     await db.commit()
     await db.refresh(m)
     return m
@@ -257,6 +381,7 @@ async def delete_module(db: AsyncSession, p: Partner, module_id: uuid.UUID) -> N
     for i, x in enumerate(rest, 1):
         x.position = i
     await sync_lessons_count(db, course_id)
+    await changed(db, course_id)
     await db.commit()
 
 
@@ -271,6 +396,7 @@ async def add_lesson(db: AsyncSession, p: Partner, module_id: uuid.UUID, title: 
     db.add(lesson)
     await db.flush()
     await sync_lessons_count(db, m.course_id)
+    await changed(db, m.course_id)
     await db.commit()
     await db.refresh(lesson)
     return lesson
@@ -304,6 +430,7 @@ async def save_lesson(db: AsyncSession, p: Partner, lesson_id: uuid.UUID, data: 
     lesson.example_code = data.example_code.model_dump()
     lesson.exercise = exercise
     lesson.quiz = quiz
+    await changed(db, m.course_id)
     await db.commit()
     await db.refresh(lesson)
     return lesson, m
@@ -317,6 +444,7 @@ async def delete_lesson(db: AsyncSession, p: Partner, lesson_id: uuid.UUID) -> N
     for i, x in enumerate(rest, 1):
         x.position = i
     await sync_lessons_count(db, m.course_id)
+    await changed(db, m.course_id)
     await db.commit()
 
 

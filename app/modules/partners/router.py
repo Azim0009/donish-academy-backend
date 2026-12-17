@@ -2,6 +2,7 @@
 
 /partner/...                 — кабинет партнёра: обзор, курсы, модули, уроки, ученики
 /superadmin/partners         — SuperAdmin: список, новый партнёр, включить/выключить, доля
+/partner-review/...          — проверка курсов партнёров: SuperAdmin (онлайн) и директор (офлайн своего филиала)
 """
 
 import uuid
@@ -27,6 +28,8 @@ from app.modules.partners.schemas import (
     PartnerOut,
     PartnerPatchIn,
     PModuleOut,
+    ReturnCourseIn,
+    ReviewCourseOut,
     StudentAddIn,
     StudentOut,
     StudentStatusIn,
@@ -38,6 +41,8 @@ SuperAdmin = Annotated[User, Depends(require_role("super_admin"))]
 
 partner_router = APIRouter(prefix="/partner", tags=["партнёр"])
 super_router = APIRouter(prefix="/superadmin/partners", tags=["superadmin: партнёры"])
+Reviewer = Annotated[User, Depends(require_role("super_admin", "director"))]
+review_router = APIRouter(prefix="/partner-review", tags=["проверка курсов партнёров"])
 
 
 class ReorderIn(CamelModel):
@@ -80,6 +85,11 @@ async def patch_course(course_id: uuid.UUID, data: CoursePatchIn, me: PartnerUse
 async def delete_course(course_id: uuid.UUID, me: PartnerUser, db: DB):
     await s.delete_course(db, await s.me(db, me), course_id)
     return ok(None)
+
+
+@partner_router.post("/courses/{course_id}/submit", response_model=Envelope[CourseOut])
+async def submit_course(course_id: uuid.UUID, me: PartnerUser, db: DB):
+    return ok(await s.course_out(db, await s.submit_course(db, await s.me(db, me), course_id)))
 
 
 @partner_router.get("/courses/{course_id}/modules", response_model=Envelope[Builder])
@@ -170,3 +180,29 @@ async def patch_partner(partner_id: uuid.UUID, data: PartnerPatchIn, admin: Supe
     return ok(await s.partner_out(db, await s.patch_partner(
         db, admin, partner_id, data.is_active, data.share_percent, data.mode, data.branch_id
     )))
+
+
+# ---------- Проверка курсов партнёров ----------
+@review_router.get("", response_model=Envelope[list[ReviewCourseOut]])
+async def review_queue(user: Reviewer, db: DB):
+    return ok(await s.review_queue(db, user))
+
+
+@review_router.get("/courses/{course_id}", response_model=Envelope[ReviewCourseOut])
+async def review_course(course_id: uuid.UUID, user: Reviewer, db: DB):
+    return ok(await s.review_out(db, *await s.review_course(db, user, course_id)))
+
+
+@review_router.get("/lessons/{lesson_id}", response_model=Envelope[LessonOut])
+async def review_lesson(lesson_id: uuid.UUID, user: Reviewer, db: DB):
+    return ok(await s.review_lesson(db, user, lesson_id))
+
+
+@review_router.post("/courses/{course_id}/approve", response_model=Envelope[CourseOut])
+async def approve_course(course_id: uuid.UUID, user: Reviewer, db: DB):
+    return ok(await s.course_out(db, await s.decide(db, user, course_id, None)))
+
+
+@review_router.post("/courses/{course_id}/return", response_model=Envelope[CourseOut])
+async def return_course(course_id: uuid.UUID, data: ReturnCourseIn, user: Reviewer, db: DB):
+    return ok(await s.course_out(db, await s.decide(db, user, course_id, data.comment)))

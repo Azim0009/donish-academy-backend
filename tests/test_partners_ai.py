@@ -34,7 +34,11 @@ async def test_partner_full_flow(client):
     builder = (await client.get(f"{P}/courses/{cid}/modules", headers=hp)).json()["data"]
     assert builder["course"]["lessonsCount"] == 1 and builder["modules"][0]["lessons"][0]["title"] == "Что такое UX"
 
-    await client.patch(f"{P}/courses/{cid}", json={"status": "published"}, headers=hp)
+    # сам опубликовать нельзя — только через проверку SuperAdmin (онлайн-партнёр)
+    assert (await client.patch(f"{P}/courses/{cid}", json={"status": "published"}, headers=hp)).status_code == 422
+    assert (await client.post(f"{P}/courses/{cid}/submit", headers=hp)).json()["data"]["status"] == "pending"
+    res = await client.post(f"/api/v1/partner-review/courses/{cid}/approve", headers=hs)
+    assert res.json()["data"]["status"] == "published", res.text
 
     # партнёр сам добавляет своего ученика (публичной ссылки /p/ больше нет)
     student = {"name": "Ученик", "phone": "+992 93 222 22 22", "courseId": cid}

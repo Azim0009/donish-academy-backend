@@ -37,8 +37,10 @@ class PartnerCourse(IdMixin, TimestampMixin, Base):
     price_monthly: Mapped[int] = mapped_column(Integer)
     duration_months: Mapped[int] = mapped_column(Integer)
     lessons_count: Mapped[int] = mapped_column(Integer)
-    # draft / published
+    # draft (черновик) / pending (на проверке) / returned (вернули) / published (принят и опубликован)
     status: Mapped[str] = mapped_column(String(10), default="draft")
+    # почему вернули — пишет проверяющий
+    review_comment: Mapped[str] = mapped_column(Text, default="", server_default="")
 
 
 class PartnerModule(IdMixin, TimestampMixin, Base):
