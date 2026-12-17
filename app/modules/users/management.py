@@ -109,8 +109,31 @@ async def get_for_director(db: AsyncSession, director: User, user_id: uuid.UUID)
 
 
 def director_can_manage(user: User) -> None:
-    if user.role in TOP_ROLES:
+    # смотрим ВСЕ роли: у ментора может быть доп. роль «директор» — тогда он тоже «сверху»
+    if set(user.all_roles) & set(TOP_ROLES):
         raise forbidden("Директора и SuperAdmin меняет только SuperAdmin")
+
+
+def is_partner(user: User) -> bool:
+    return "partner" in user.all_roles
+
+
+def director_no_partner(user: User, what: str) -> None:
+    """Офлайн-партнёром директор управляет (пароль, блок), но удаляет и меняет роли только SuperAdmin."""
+    if is_partner(user):
+        raise forbidden(f"{what} партнёра может только SuperAdmin")
+
+
+async def tell_superadmins(db: AsyncSession, director: User, user: User, action: str) -> None:
+    """Директор что-то сделал с офлайн-партнёром — SuperAdmin должен быть в курсе."""
+    if not is_partner(user):
+        return
+    ids = list(
+        (await db.execute(select(User.id).where(User.role == "super_admin", User.is_blocked.is_(False)))).scalars()
+    )
+    branch = director.branch.name if director.branch else ""
+    notify(db, ids, f"Партнёр {user.name}: {action}", f"Директор {director.name} ({branch})",
+           kind="warning", link="/super-admin/partners")
 
 
 # ---------- Создание (директор) ----------

@@ -69,6 +69,7 @@ async def director_get(user_id: uuid.UUID, director: Director, db: DB):
 async def director_update(user_id: uuid.UUID, data: PersonUpdateIn, director: Director, db: DB):
     user = await m.get_for_director(db, director, user_id)
     m.director_can_manage(user)
+    await m.tell_superadmins(db, director, user, "новый пароль" if data.password else "изменены данные")
     return ok(to_list_item(await m.update_person(db, director, user, data)))
 
 
@@ -76,6 +77,7 @@ async def director_update(user_id: uuid.UUID, data: PersonUpdateIn, director: Di
 async def director_access(user_id: uuid.UUID, data: AccessIn, director: Director, db: DB):
     user = await m.get_for_director(db, director, user_id)
     m.director_can_manage(user)
+    m.director_no_partner(user, "Менять роли и разделы")
     user = await m.set_access(db, director, user, data, allowed=set(m.DIRECTOR_ASSIGNABLE))
     return ok(to_list_item(user))
 
@@ -97,6 +99,7 @@ async def director_lesson_access(user_id: uuid.UUID, data: LessonAccessIn, direc
 async def director_block(user_id: uuid.UUID, director: Director, db: DB):
     user = await m.get_for_director(db, director, user_id)
     m.director_can_manage(user)
+    await m.tell_superadmins(db, director, user, "разблокирован" if user.is_blocked else "заблокирован")
     return ok(to_list_item(await m.toggle_block(db, director, user)))
 
 
@@ -105,6 +108,7 @@ async def director_unlock(user_id: uuid.UUID, director: Director, db: DB):
     """Снять блок входа после неверных паролей (сотрудник или ученик своего филиала)."""
     user = await m.get_for_director(db, director, user_id)
     m.director_can_manage(user)
+    await m.tell_superadmins(db, director, user, "снят блок входа")
     await m.unlock_login(db, director, user)
     return ok((await m.with_login_locks([user]))[0])
 
@@ -113,6 +117,7 @@ async def director_unlock(user_id: uuid.UUID, director: Director, db: DB):
 async def director_delete(user_id: uuid.UUID, director: Director, db: DB):
     user = await m.get_for_director(db, director, user_id)
     m.director_can_manage(user)
+    m.director_no_partner(user, "Удалить")
     await m.delete_user(db, director, user)
     return ok(None)
 
