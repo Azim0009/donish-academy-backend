@@ -28,9 +28,22 @@ def is_manager(me: User, t: Task, assignee: User) -> bool:
 
 
 async def task_out(db: AsyncSession, t: Task) -> TaskOut:
-    assignee = await db.get(User, t.assignee_id)
-    creator = await db.get(User, t.created_by_id)
-    branch = await db.get(Branch, t.branch_id) if t.branch_id else None
+    return (await tasks_out(db, [t]))[0]
+
+
+async def tasks_out(db: AsyncSession, rows: list[Task]) -> list[TaskOut]:
+    """Список задач: люди и филиалы — двумя запросами на весь список, а не по 3 на каждую задачу."""
+    user_ids = {x.assignee_id for x in rows} | {x.created_by_id for x in rows}
+    branch_ids = {x.branch_id for x in rows if x.branch_id}
+    users = {u.id: u for u in (await db.execute(select(User).where(User.id.in_(user_ids)))).scalars()} if user_ids else {}
+    branches = (
+        {b.id: b for b in (await db.execute(select(Branch).where(Branch.id.in_(branch_ids)))).scalars()}
+        if branch_ids else {}
+    )
+    return [_task_out(t, users[t.assignee_id], users[t.created_by_id], branches.get(t.branch_id)) for t in rows]
+
+
+def _task_out(t: Task, assignee: User, creator: User, branch: Branch | None) -> TaskOut:
     return TaskOut(
         id=t.id, title=t.title, description=t.description, status=t.status, priority=t.priority,
         due_date=t.due_date,

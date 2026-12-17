@@ -9,7 +9,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -71,6 +71,10 @@ async def list_branch_users(
     group_id: uuid.UUID | None = None,
 ) -> list[User]:
     """Директор: люди его филиала. role=staff — все сотрудники (не ученики и не директор)."""
+    return list((await db.execute(_branch_users_query(branch_id, role, search, group_id))).scalars())
+
+
+def _branch_users_query(branch_id: uuid.UUID, role: str | None, search: str | None, group_id: uuid.UUID | None):
     query = select(User).where(User.branch_id == branch_id).order_by(User.created_at.desc())
     if group_id:
         query = query.where(User.group_id == group_id)
@@ -78,7 +82,18 @@ async def list_branch_users(
         query = query.where(or_(*[_has_role(r) for r in DIRECTOR_ASSIGNABLE]))
     elif role:
         query = query.where(_has_role(role))
-    return list((await db.execute(_search(query, search))).scalars())
+    return _search(query, search)
+
+
+async def list_branch_users_page(
+    db: AsyncSession, branch_id: uuid.UUID, role: str | None, search: str | None,
+    group_id: uuid.UUID | None, page: int, page_size: int,
+) -> tuple[list[User], int]:
+    """Одна страница людей филиала + сколько всего (для «Ученики» — их могут быть тысячи)."""
+    query = _branch_users_query(branch_id, role, search, group_id)
+    total = await db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
+    rows = await db.execute(query.limit(page_size).offset((page - 1) * page_size))
+    return list(rows.scalars()), total or 0
 
 
 async def list_all_users(

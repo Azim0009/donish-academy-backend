@@ -87,6 +87,8 @@ async def _to_out(db: AsyncSession, branches: list[Branch]) -> list[BranchOut]:
             description=b.description,
             photo_url=b.photo_url,
             features=b.features,
+            latitude=b.latitude,
+            longitude=b.longitude,
             created_at=b.created_at,
             director_name=directors.get(b.id),
             students_count=counts.get((b.id, "student"), 0),
@@ -159,6 +161,9 @@ def _apply(branch: Branch, data: BranchIn) -> None:
     branch.time_zone = data.time_zone
     branch.description = data.description
     branch.features = data.features
+    if (data.latitude is None) != (data.longitude is None):
+        raise ApiError(422, "VALIDATION_ERROR", "Проверьте поля", {"location": "Поставьте точку на карте"})
+    branch.latitude, branch.longitude = data.latitude, data.longitude
     branch.photo_url = _photo(data.photo_url, branch.photo_url)
 
 

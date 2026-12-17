@@ -104,3 +104,17 @@ async def test_director_without_branch_sees_nothing(client):
     hd = bearer((await login(client, "director")).json()["data"]["accessToken"])
     assert (await client.get("/api/v1/director/tracks", headers=hd)).status_code == 403
     assert (await client.get("/api/v1/partner-review", headers=hd)).status_code == 403
+
+
+async def test_director_students_paged(client):
+    """Ученики директора по страницам; без page — весь список (для форм)."""
+    branch = await make_branch()
+    await make_user("director@donish.tj", "director", branch=branch)
+    hd = bearer((await login(client, "director")).json()["data"]["accessToken"])
+    for i in range(3):
+        await make_user(None, "student", phone=f"+992 93 100 00 0{i}", branch=branch)
+    res = (await client.get(D, params={"role": "student", "page": 1, "pageSize": 2}, headers=hd)).json()
+    assert len(res["data"]) == 2 and res["meta"]["total"] == 3
+    res = (await client.get(D, params={"role": "student", "page": 2, "pageSize": 2}, headers=hd)).json()
+    assert len(res["data"]) == 1
+    assert len((await client.get(D, params={"role": "student"}, headers=hd)).json()["data"]) == 3

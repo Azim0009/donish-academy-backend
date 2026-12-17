@@ -149,3 +149,14 @@ async def test_director_passport_required(client):
     res = await client.post(f"{URL}/{branch['id']}/directors", json=body, headers=h)
     assert res.status_code == 422
     assert "passportFront" in res.json()["error"]["fields"]
+
+
+async def test_branch_point_on_map(client):
+    """Точка филиала на карте: широта и долгота сохраняются вместе."""
+    h = await super_admin(client)
+    res = await client.post(URL, json={**BRANCH, "latitude": 40.28, "longitude": 69.63}, headers=h)
+    assert res.status_code == 201, res.text
+    assert (res.json()["data"]["latitude"], res.json()["data"]["longitude"]) == (40.28, 69.63)
+    # только одна координата — ошибка
+    res = await client.post(URL, json={**BRANCH, "email": "k2@donish.tj", "latitude": 40.28}, headers=h)
+    assert res.status_code == 422

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import or_, select
 
 from app.core.deps import DB, require_role
-from app.core.responses import CamelModel, Envelope, ok
+from app.core.responses import CamelModel, Envelope, PageMeta, ok
 from app.modules.groups import service as groups
 from app.modules.groups.models import Group
 from app.modules.users import management as m
@@ -40,9 +40,15 @@ async def director_list(
     role: str | None = None,
     search: Search = None,
     group_id: uuid.UUID | None = Query(None, alias="groupId"),
+    page: int | None = Query(None, ge=1),
+    page_size: int = Query(50, ge=1, le=100, alias="pageSize"),
 ):
-    users = await m.list_branch_users(db, director.branch_id, role, search, group_id)
-    return ok(await m.with_login_locks(users))
+    """Без page — весь список (для выбора в формах); с page — по 50 (страница «Ученики»)."""
+    if page is None:
+        users = await m.list_branch_users(db, director.branch_id, role, search, group_id)
+        return ok(await m.with_login_locks(users))
+    users, total = await m.list_branch_users_page(db, director.branch_id, role, search, group_id, page, page_size)
+    return ok(await m.with_login_locks(users), PageMeta(page=page, page_size=page_size, total=total))
 
 
 @director_router.post(

@@ -1,6 +1,6 @@
 """Таблица филиалов (поля как Branch в models.ts фронтенда)."""
 
-from sqlalchemy import JSON, String
+from sqlalchemy import Float, JSON, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, IdMixin, TimestampMixin
@@ -23,3 +23,6 @@ class Branch(IdMixin, TimestampMixin, Base):
     photo_url: Mapped[str | None] = mapped_column(String(500))
     # включённые функции филиала; None — всё включено
     features: Mapped[list[str] | None] = mapped_column(JSON)
+    # точка на карте (SuperAdmin ставит кликом по карте в форме филиала)
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)

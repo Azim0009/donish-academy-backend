@@ -30,6 +30,9 @@ class BranchIn(CamelModel):
     # data URL новой картинки, или ссылка на старую, или null
     photo_url: str | None = None
     features: list[str] | None = None
+    # точка на карте; оба поля вместе или ни одного
+    latitude: float | None = Field(None, ge=-90, le=90)
+    longitude: float | None = Field(None, ge=-180, le=180)
 
     no_html = field_validator("name", "address", "description")(check_no_html)
     phone_ok = field_validator("phone", "phone2")(check_phone)
@@ -51,6 +54,8 @@ class BranchOut(CamelModel):
     description: str
     photo_url: str | None
     features: list[str] | None
+    latitude: float | None = None
+    longitude: float | None = None
     created_at: datetime
     director_name: str | None
     students_count: int

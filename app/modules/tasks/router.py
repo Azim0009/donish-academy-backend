@@ -26,7 +26,7 @@ async def tasks(
 ):
     staff_only(user)
     rows = await t.list_tasks(db, user, scope, search)
-    return ok(TaskList(tasks=[await t.task_out(db, x) for x in rows], me=t.assignee_out(user)))
+    return ok(TaskList(tasks=await t.tasks_out(db, rows), me=t.assignee_out(user)))
 
 
 @router.get("/assignees", response_model=Envelope[list[TaskAssignee]])
