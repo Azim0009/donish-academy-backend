@@ -1,6 +1,6 @@
 """Этап 9.2: партнёры (курсы, конструктор, свои ученики) и AI-ментор."""
 
-from tests.conftest import bearer, login, make_user
+from tests.conftest import bearer, login, make_branch, make_user
 from tests.test_assessment import setup as group_setup
 
 S = "/api/v1/superadmin/partners"
@@ -72,3 +72,29 @@ async def test_ai_mentor(client):
     # ментор выключил AI для группы
     await client.patch(f"/api/v1/mentor/groups/{group['id']}/ai", json={"aiMentor": False, "aiHintsOnly": True}, headers=hm)
     assert (await client.post("/api/v1/ai/ask", json=ask, headers=c["hst"])).status_code == 403
+
+
+async def test_partner_online_or_offline_branch(client):
+    """Онлайн-партнёр — без филиала; офлайн — обязательно активный филиал. Формат можно поменять."""
+    await make_user("superadmin@donish.tj", "super_admin")
+    hs = bearer((await login(client, "superadmin")).json()["data"]["accessToken"])
+    branch = await make_branch()
+    base = {"name": "Фарид Дизайнер", "phone": "+992 90 111 11 11", "password": "secret123",
+            "specialty": "UI/UX", "sharePercent": 40}
+
+    online = (await client.post(S, json={**base, "login": "online.p"}, headers=hs)).json()["data"]
+    assert online["mode"] == "online" and online["branchId"] is None
+
+    bad = await client.post(S, json={**base, "login": "offline.bad", "mode": "offline"}, headers=hs)
+    assert bad.status_code == 422 and "branchId" in bad.json()["error"]["fields"]
+
+    res = await client.post(S, json={**base, "login": "offline.p", "mode": "offline", "branchId": str(branch.id)}, headers=hs)
+    assert res.status_code == 201, res.text
+    offline = res.json()["data"]
+    assert offline["mode"] == "offline" and offline["branchName"] == "Душанбе"
+
+    # онлайн → офлайн и обратно
+    moved = (await client.patch(f"{S}/{online['id']}", json={"mode": "offline", "branchId": str(branch.id)}, headers=hs)).json()["data"]
+    assert moved["mode"] == "offline" and moved["branchId"] == str(branch.id)
+    back = (await client.patch(f"{S}/{online['id']}", json={"mode": "online"}, headers=hs)).json()["data"]
+    assert back["mode"] == "online" and back["branchId"] is None

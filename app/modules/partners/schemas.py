@@ -27,6 +27,10 @@ class PartnerOut(CamelModel):
     students_count: int
     clicks: int
     monthly_income: int = 0
+    # online — без филиала (управляет SuperAdmin); offline — ведёт занятия в филиале (управляет его директор)
+    mode: str = "online"
+    branch_id: uuid.UUID | None = None
+    branch_name: str | None = None
 
 
 class PartnerCreateIn(CamelModel):
@@ -38,6 +42,9 @@ class PartnerCreateIn(CamelModel):
     # код больше не вводят — создаётся сам из логина (внутренний, ссылки /p/ нет)
     code: str | None = None
     share_percent: int = Field(ge=5, le=70)
+    # онлайн или офлайн; при офлайн обязателен филиал
+    mode: str = Field("online", pattern="^(online|offline)$")
+    branch_id: uuid.UUID | None = None
 
     no_html = field_validator("name", "specialty")(check_no_html)
     phone_ok = field_validator("phone")(check_phone)
@@ -58,6 +65,9 @@ class PartnerCreateIn(CamelModel):
 class PartnerPatchIn(CamelModel):
     is_active: bool | None = None
     share_percent: int | None = Field(None, ge=5, le=70)
+    # смена формата: online (без филиала) / offline (+ branchId)
+    mode: str | None = Field(None, pattern="^(online|offline)$")
+    branch_id: uuid.UUID | None = None
 
 
 class CourseIn(CamelModel):

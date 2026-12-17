@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.responses import ApiError
+from app.modules.branches.models import Branch
 from app.core.security import hash_password
 from app.modules.audit import service as audit
 from app.modules.learning.schemas import CodeFiles, ExerciseData, LessonOut, LessonSummary, LessonUpdateIn, QuizQuestion
@@ -38,7 +39,10 @@ async def partner_out(db: AsyncSession, p: Partner) -> PartnerOut:
         (await db.execute(select(PartnerStudent).where(PartnerStudent.partner_id == p.id, PartnerStudent.status == "enrolled"))).scalars()
     )
     price = {c.id: c.price_monthly for c in courses}
+    branch = await db.get(Branch, user.branch_id) if user.branch_id else None
     return PartnerOut(
+        mode="offline" if branch else "online", branch_id=branch.id if branch else None,
+        branch_name=branch.name if branch else None,
         id=p.id, user_id=p.user_id, name=user.name, phone=user.phone or "", email=user.email or "",
         code=p.code, specialty=p.specialty, bio=p.bio, share_percent=p.share_percent, is_active=p.is_active,
         created_at=p.created_at, courses_count=len(courses), students_count=len(enrolled), clicks=p.clicks,
@@ -63,15 +67,27 @@ async def _free_code(db: AsyncSession, login: str) -> str:
     return code
 
 
+async def partner_branch(db: AsyncSession, mode: str, branch_id: uuid.UUID | None) -> uuid.UUID | None:
+    """Онлайн — без филиала. Офлайн — нужен существующий активный филиал."""
+    if mode == "online":
+        return None
+    branch = await db.get(Branch, branch_id) if branch_id else None
+    if branch is None or branch.status != "active":
+        message = "Выберите активный филиал"
+        raise ApiError(422, "VALIDATION_ERROR", message, {"branchId": message})
+    return branch.id
+
+
 async def create_partner(db: AsyncSession, admin: User, data: PartnerCreateIn) -> Partner:
     if data.code and await db.scalar(select(Partner).where(Partner.code == data.code)):
         raise ApiError(409, "CONFLICT", "Такой код уже занят")
+    branch_id = await partner_branch(db, data.mode, data.branch_id)
     email = f"{data.login}@{settings.staff_email_domain}"
     if await users_repo.get_by_email(db, email):
         raise ApiError(409, "EMAIL_ALREADY_EXISTS", "Логин уже занят")
     user = User(
         email=email, phone=data.phone, name=data.name.strip(), password_hash=hash_password(data.password),
-        role="partner", branch_id=None, is_blocked=False, language="ru", theme="light", xp=0,
+        role="partner", branch_id=branch_id, is_blocked=False, language="ru", theme="light", xp=0,
     )
     db.add(user)
     await db.flush()
@@ -85,10 +101,17 @@ async def create_partner(db: AsyncSession, admin: User, data: PartnerCreateIn) -
     return p
 
 
-async def patch_partner(db: AsyncSession, admin: User, partner_id: uuid.UUID, is_active: bool | None, share: int | None) -> Partner:
+async def patch_partner(
+    db: AsyncSession, admin: User, partner_id: uuid.UUID, is_active: bool | None, share: int | None,
+    mode: str | None = None, branch_id: uuid.UUID | None = None,
+) -> Partner:
     p = await db.get(Partner, partner_id)
     if p is None:
         raise ApiError(404, "ENTITY_NOT_FOUND", "Партнёр не найден")
+    if mode is not None:
+        new_branch = await partner_branch(db, mode, branch_id)
+        user = await db.get(User, p.user_id)  # меняем объект, чтобы ответ сразу показал новый филиал
+        user.branch_id = new_branch
     if share is not None:
         p.share_percent = share
     if is_active is not None:

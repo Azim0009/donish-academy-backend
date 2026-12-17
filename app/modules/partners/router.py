@@ -167,4 +167,6 @@ async def create_partner(data: PartnerCreateIn, admin: SuperAdmin, db: DB):
 
 @super_router.patch("/{partner_id}", response_model=Envelope[PartnerOut])
 async def patch_partner(partner_id: uuid.UUID, data: PartnerPatchIn, admin: SuperAdmin, db: DB):
-    return ok(await s.partner_out(db, await s.patch_partner(db, admin, partner_id, data.is_active, data.share_percent)))
+    return ok(await s.partner_out(db, await s.patch_partner(
+        db, admin, partner_id, data.is_active, data.share_percent, data.mode, data.branch_id
+    )))
