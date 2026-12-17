@@ -84,11 +84,13 @@ async def test_student_checks_quiz_on_server(client):
 
     url = f"/api/v1/lessons/{lesson['id']}/quiz"
     res = (await client.post(url, json={"answers": {q1: 0, q2: 1}}, headers=hst)).json()["data"]
-    assert res == {"score": 2, "total": 2, "passed": True, "correct": {q1: 0, q2: 1}}
+    assert res == {"score": 2, "total": 2, "passed": True, "right": {q1: True, q2: True}, "correct": {q1: 0, q2: 1}}
 
     res = (await client.post(url, json={"answers": {q1: 0, q2: 0}}, headers=hst)).json()["data"]
     assert res["score"] == 1
     assert res["passed"] is False  # 50 % < 60 %
+    # не сдал — ключ ответов не отдаём, только «верно/неверно» по вопросам
+    assert res["correct"] == {} and res["right"] == {q1: True, q2: False}
 
     # ответить надо на все вопросы
     res = await client.post(url, json={"answers": {q1: 0}}, headers=hst)

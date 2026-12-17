@@ -191,6 +191,12 @@ async def update_person(db: AsyncSession, actor: User, user: User, data: PersonU
     if data.last_name is not None:
         user.last_name = data.last_name or None
     if data.phone is not None:
+        if user.role == "student":
+            # ученик входит по последним 9 цифрам телефона — как при создании, они не должны повторяться
+            last9 = "".join(ch for ch in data.phone if ch.isdigit())[-9:]
+            other = await users_repo.get_student_by_phone(db, last9)
+            if other is not None and other.id != user.id:
+                raise ApiError(409, "CONFLICT", "Ученик с таким телефоном уже есть", {"phone": "Этот номер уже у другого ученика"})
         user.phone = data.phone
     if "phone2" in data.model_fields_set:
         user.phone2 = data.phone2

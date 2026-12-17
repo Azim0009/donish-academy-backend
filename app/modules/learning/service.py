@@ -332,12 +332,15 @@ def check_quiz(lesson: Lesson, answers: dict[str, int]) -> QuizResultOut:
     correct = {q["id"]: q["correct_answer_index"] for q in quiz}
     if set(answers) != set(correct):
         raise ApiError(422, "VALIDATION_ERROR", "Ответьте на все вопросы теста")
-    score = sum(1 for qid, right in correct.items() if answers[qid] == right)
+    right = {qid: answers[qid] == ok for qid, ok in correct.items()}
+    score = sum(right.values())
+    passed = score / len(quiz) >= QUIZ_PASS_SHARE
     return QuizResultOut(
         score=score,
         total=len(quiz),
-        passed=score / len(quiz) >= QUIZ_PASS_SHARE,
-        correct=correct,
+        passed=passed,
+        right=right,
+        correct=correct if passed else {},
     )
 
 

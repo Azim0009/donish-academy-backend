@@ -81,3 +81,18 @@ async def test_branch_feature_off_closes_api(client):
         await db.commit()
     assert (await client.get("/api/v1/director/groups", headers=hd)).status_code == 403
     assert (await client.get("/api/v1/director/tracks", headers=hd)).status_code == 200
+
+
+async def test_student_phone_change_must_be_unique(client):
+    """Этап 4: ученик входит по 9 цифрам телефона — чужой номер поставить нельзя (и в другом филиале)."""
+    b1, b2 = await make_branch("Душанбе"), await make_branch("Худжанд")
+    await make_user("director@donish.tj", "director", branch=b1)
+    hd = bearer((await login(client, "director")).json()["data"]["accessToken"])
+    await make_user(None, "student", phone="+992 90 123 45 67", branch=b2)
+    mine = await make_user(None, "student", phone="+992 93 000 00 01", branch=b1)
+
+    res = await client.patch(f"{D}/{mine.id}", json={"phone": "901234567"}, headers=hd)
+    assert res.status_code == 409 and "phone" in res.json()["error"]["fields"]
+    # свой же номер в другом виде — можно
+    res = await client.patch(f"{D}/{mine.id}", json={"phone": "+992 930 000 001"}, headers=hd)
+    assert res.status_code == 200, res.text
