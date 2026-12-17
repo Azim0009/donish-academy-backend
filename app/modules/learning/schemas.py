@@ -284,3 +284,39 @@ class BuilderTrackOut(CamelModel):
 
 class SubmitOut(CamelModel):
     sent: int
+
+
+# ---------- Проверка директором (этап D) ----------
+class ReviewItemOut(CamelModel):
+    id: uuid.UUID  # id черновика урока
+    # new — новый урок; edit — правка принятого урока
+    kind: str
+    title: str
+    author_name: str
+    lesson_id: uuid.UUID | None = None
+
+
+class ReviewModuleOut(CamelModel):
+    id: uuid.UUID  # id модуля или черновика модуля
+    kind: str  # module — принятый; draft — новый модуль ментора
+    title: str
+    order: int
+    author_name: str = ""
+    items: list[ReviewItemOut]
+
+
+class ReviewTrackOut(CamelModel):
+    id: uuid.UUID
+    title: str
+    modules: list[ReviewModuleOut]
+
+
+class ReviewLessonOut(CamelModel):
+    """Урок на проверке: что прислал ментор и что сейчас видят ученики (для правки)."""
+
+    draft: LessonOut
+    current: LessonOut | None = None
+
+
+class ReturnIn(CamelModel):
+    comment: str = Field(min_length=3, max_length=2000)

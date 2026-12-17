@@ -17,11 +17,14 @@ from app.core.responses import ApiError, Envelope, ok
 from app.modules.groups import service as groups
 from app.modules.learning import progress as pr
 from app.modules.live import service as live
-from app.modules.learning import drafts
+from app.modules.learning import drafts, review
 from app.modules.learning import service as s
 from app.modules.assessment.models import Submission
 from app.modules.learning.schemas import (
     BuilderTrackOut,
+    ReturnIn,
+    ReviewLessonOut,
+    ReviewTrackOut,
     SubmitOut,
     BranchStudents,
     CodeFiles,
@@ -125,6 +128,31 @@ async def director_save_lesson(lesson_id: uuid.UUID, data: LessonUpdateIn, direc
     await s.get_lesson_in_branch(db, lesson_id, director.branch_id)
     lesson = await s.update_lesson(db, director, lesson_id, data)
     return ok(await s.lesson_out(db, lesson))
+
+
+# ---------- Директор: проверка уроков ментора (этап D) ----------
+@director_router.get("/review", response_model=Envelope[list[ReviewTrackOut]])
+async def director_review(director: Director, db: DB):
+    """Что прислали менторы: по курсам и модулям (месяцам)."""
+    return ok(await review.queue(db, director))
+
+
+@director_router.get("/review/lessons/{draft_id}", response_model=Envelope[ReviewLessonOut])
+async def director_review_lesson(draft_id: uuid.UUID, director: Director, db: DB):
+    """Урок на проверке + что сейчас видят ученики (если это правка)."""
+    return ok(await review.lesson(db, director, draft_id))
+
+
+@director_router.post("/review/modules/{module_id}/approve", response_model=Envelope[SubmitOut])
+async def director_approve(module_id: uuid.UUID, director: Director, db: DB):
+    """«Принято»: всё из модуля уходит ученикам."""
+    return ok(SubmitOut(sent=await review.approve(db, director, module_id)))
+
+
+@director_router.post("/review/modules/{module_id}/return", response_model=Envelope[SubmitOut])
+async def director_return(module_id: uuid.UUID, data: ReturnIn, director: Director, db: DB):
+    """«Вернуть»: ментор видит комментарий, исправляет и отправляет снова."""
+    return ok(SubmitOut(sent=await review.return_back(db, director, module_id, data.comment)))
 
 
 # ---------- Ученик (любой вошедший): только включённые курсы своего филиала ----------

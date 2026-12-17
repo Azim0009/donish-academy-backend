@@ -257,7 +257,7 @@ async def submit(db: AsyncSession, mentor: User, track_id: uuid.UUID) -> int:
     notify(
         db, directors, "Уроки на проверку",
         f"{mentor.name} отправил(а) на проверку курс «{track.title}»: {len(items)} шт.",
-        kind="info", link="/director/tracks",
+        kind="info", link="/director/review",
     )
     audit.record(db, mentor, "Update", "Lesson", f"Отправлено на проверку: «{track.title}», {len(items)} шт.",
                  branch=mentor.branch, entity_id=track.id)
