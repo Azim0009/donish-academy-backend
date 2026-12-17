@@ -54,7 +54,7 @@ async def test_new_module_and_lesson_hidden_from_student(client):
 
 
 async def test_edit_of_approved_lesson_waits_for_review(client):
-    c, hd, hm = await setup(client, access=False)  # править можно и без доступа к созданию
+    c, hd, hm = await setup(client)  # править можно только с доступом от директора (этап 5)
     url = f"{M}/lessons/{c['l1']['id']}"
     lesson = (await client.get(url, headers=hm)).json()["data"]
     res = await client.put(url, json={**lesson, "theoryContent": "## Новая теория"}, headers=hm)

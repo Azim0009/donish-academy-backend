@@ -199,8 +199,15 @@ async def reviewers(db: AsyncSession, p: Partner) -> tuple[list[uuid.UUID], str]
 
 
 async def changed(db: AsyncSession, course_id: uuid.UUID) -> None:
-    """Партнёр изменил опубликованный курс — курс снова уходит на проверку."""
+    """Партнёр изменил курс.
+
+    На проверке — снимаем с проверки (снова «черновик»): проверяющий не должен принять то,
+    чего не видел. Опубликован — снова уходит на проверку.
+    """
     c = await db.get(PartnerCourse, course_id)
+    if c.status == "pending":
+        c.status = "draft"
+        return
     if c.status != "published":
         return
     c.status, c.review_comment = "pending", ""

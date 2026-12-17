@@ -96,6 +96,10 @@ def sections_for(path: str) -> tuple[str, ...]:
 async def section_guard(request: Request, user: CurrentUser) -> None:
     if "super_admin" in user.all_roles:
         return
+    path = request.url.path.removeprefix("/api/v1")
+    # директор без филиала (ошибка настройки) не должен видеть «все филиалы»
+    if user.branch_id is None and path.startswith(("/director", "/partner-review")):
+        raise ApiError(403, "BRANCH_ACCESS_DENIED", "Вы не привязаны к филиалу. Обратитесь к SuperAdmin")
     roles = set(user.all_roles)
     mine = [s for s in sections_for(request.url.path) if s.split(".")[0] in roles]
     if mine and not any(section_allowed(user, s) for s in mine):

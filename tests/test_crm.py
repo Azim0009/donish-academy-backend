@@ -117,3 +117,27 @@ async def test_leads_access(client):
     assert (await client.get(L, headers=hm)).status_code == 403
     assert (await client.get(L, headers=hs2)).json()["data"] == []
     assert (await client.patch(f"{L}/{lead['id']}", json={"status": "contacted"}, headers=hs2)).status_code == 404
+
+
+async def test_leads_paged_and_filtered_in_db(client):
+    """Этап 6: лиды по страницам, фильтр и поиск в базе, счётчики — GROUP BY."""
+    from tests.conftest import make_branch as _branch
+    branch = await _branch()
+    await make_user("sales@donish.tj", "sales", branch=branch)
+    hs = bearer((await login(client, "sales")).json()["data"]["accessToken"])
+    for i in range(7):
+        res = await client.post(L, json={"name": f"Лид {i}", "phone": f"+992 93 000 00 1{i}", "source": "call"}, headers=hs)
+        assert res.status_code == 201, res.text
+    # тот же телефон в другом виде — повтор
+    assert (await client.post(L, json={"name": "Дубль", "phone": "930000010", "source": "call"}, headers=hs)).status_code == 409
+
+    res = (await client.get(L, params={"pageSize": 5}, headers=hs)).json()
+    assert len(res["data"]) == 5 and res["meta"]["total"] == 7
+    res = (await client.get(L, params={"pageSize": 5, "page": 2}, headers=hs)).json()
+    assert len(res["data"]) == 2
+    res = (await client.get(L, params={"search": "Лид 3"}, headers=hs)).json()
+    assert [x["name"] for x in res["data"]] == ["Лид 3"]
+    assert (await client.get(L, params={"status": "won"}, headers=hs)).json()["data"] == []
+    assert len((await client.get(L, params={"status": "active"}, headers=hs)).json()["data"]) == 7
+    stats = (await client.get(f"{L}/stats", headers=hs)).json()["data"]
+    assert stats["byStatus"]["new"] == 7 and stats["newToday"] == 7 and stats["bySource"]["call"] == 7

@@ -102,6 +102,10 @@ async def test_mentor_edits_lessons_of_own_course_only(client):
 
     await new_group(client, hd, mentor)
     lesson = (await client.get(lesson_url, headers=hm)).json()["data"]
+    # без доступа «Может создавать уроки» — только смотреть
+    res = await client.put(lesson_url, json={**lesson, "theoryContent": "## Материал ментора"}, headers=hm)
+    assert res.status_code == 403
+    await client.patch(f"/api/v1/director/users/{mentor.id}/lesson-access", json={"enabled": True}, headers=hd)
     res = await client.put(lesson_url, json={**lesson, "theoryContent": "## Материал ментора"}, headers=hm)
     assert res.status_code == 200, res.text
     assert res.json()["data"]["theoryContent"] == "## Материал ментора"

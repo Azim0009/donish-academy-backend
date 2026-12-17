@@ -45,8 +45,9 @@ async def ensure_track(db: AsyncSession, mentor: User, track_id: uuid.UUID) -> T
 
 
 def ensure_can_create(mentor: User) -> None:
+    """Без доступа от директора ментор не создаёт, не правит и не отправляет уроки (только смотрит)."""
     if not mentor.can_create_lessons:
-        raise ApiError(403, "FORBIDDEN", "Директор не дал вам доступ к созданию уроков")
+        raise ApiError(403, "FORBIDDEN", "Директор не дал вам доступ к созданию и правке уроков")
 
 
 # ---------- Конструктор ----------
@@ -179,6 +180,7 @@ async def lesson_for_mentor(db: AsyncSession, lesson: Lesson) -> LessonOut:
 
 async def save_lesson_edit(db: AsyncSession, mentor: User, lesson: Lesson, data: LessonUpdateIn) -> LessonOut:
     """Правка принятого урока — в черновик. Урок у учеников не меняется до «Принято»."""
+    ensure_can_create(mentor)
     module = await s.get_module(db, lesson.module_id)
     edit = await db.scalar(select(LessonDraft).where(LessonDraft.lesson_id == lesson.id))
     if edit is None:
@@ -212,6 +214,7 @@ async def draft_out(db: AsyncSession, draft: LessonDraft) -> LessonOut:
 
 
 async def save_draft(db: AsyncSession, mentor: User, draft: LessonDraft, data: LessonUpdateIn) -> LessonOut:
+    ensure_can_create(mentor)
     draft.author_id = mentor.id
     _fill(draft, data)
     await db.commit()
@@ -242,6 +245,7 @@ async def delete_draft_module(db: AsyncSession, mentor: User, module_id: uuid.UU
 
 # ---------- Отправить на проверку ----------
 async def submit(db: AsyncSession, mentor: User, track_id: uuid.UUID) -> int:
+    ensure_can_create(mentor)
     track = await ensure_track(db, mentor, track_id)
     items = [
         *(await db.execute(select(ModuleDraft).where(ModuleDraft.track_id == track.id, ModuleDraft.status.in_(OPEN)))).scalars(),

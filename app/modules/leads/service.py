@@ -1,9 +1,9 @@
 """Правила лидов."""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.responses import ApiError
@@ -44,12 +44,6 @@ async def lead_out(db: AsyncSession, lead: Lead) -> LeadOut:
     )
 
 
-async def visible(db: AsyncSession, me: User) -> list[Lead]:
-    ensure_access(me)
-    rows = await db.execute(_scope(select(Lead), me).order_by(Lead.updated_at.desc()))
-    return list(rows.scalars())
-
-
 async def get(db: AsyncSession, me: User, lead_id: uuid.UUID) -> Lead:
     ensure_access(me)
     lead = await db.get(Lead, lead_id, populate_existing=True)
@@ -58,19 +52,69 @@ async def get(db: AsyncSession, me: User, lead_id: uuid.UUID) -> Lead:
     return lead
 
 
-def _today(dt: datetime | None) -> bool:
-    return dt is not None and dt.astimezone().date() == datetime.now().astimezone().date()
+def _today_range() -> tuple[datetime, datetime]:
+    now = datetime.now().astimezone()
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return start, start + timedelta(days=1)
+
+
+ACTIVE = ("new", "contacted", "trial")
+PAGE_SIZE = 50
+
+
+def _filtered(me: User, status: str | None, search: str | None):
+    """Фильтр и поиск — в базе (раньше грузили все лиды и фильтровали в Python)."""
+    query = _scope(select(Lead), me)
+    if status == "active":
+        query = query.where(Lead.status.in_(ACTIVE))
+    elif status and status != "all":
+        query = query.where(Lead.status == status)
+    if search and search.strip():
+        q = f"%{search.strip()}%"
+        query = query.where(or_(Lead.name.ilike(q), Lead.phone.ilike(q), Lead.course.ilike(q)))
+    return query
+
+
+async def page(
+    db: AsyncSession, me: User, status: str | None, search: str | None, page_no: int, page_size: int
+) -> tuple[list[Lead], int]:
+    """Одна страница лидов: пробные на сегодня — наверх, потом свежие."""
+    ensure_access(me)
+    query = _filtered(me, status, search)
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    start, end = _today_range()
+    trial_today = case((and_(Lead.status == "trial", Lead.trial_at >= start, Lead.trial_at < end), 0), else_=1)
+    rows = await db.execute(
+        query.order_by(trial_today, Lead.updated_at.desc()).limit(page_size).offset((page_no - 1) * page_size)
+    )
+    return list(rows.scalars()), total or 0
 
 
 async def stats(db: AsyncSession, me: User) -> LeadStats:
-    leads = await visible(db, me)
-    by_status = {s: sum(1 for x in leads if x.status == s) for s in LEAD_STATUSES}
+    """Счётчики считает база (GROUP BY), а не Python по всем лидам."""
+    ensure_access(me)
+    base = _scope(select(Lead), me).subquery()
+    by_status = dict.fromkeys(LEAD_STATUSES, 0)
+    for st, n in (await db.execute(select(base.c.status, func.count()).group_by(base.c.status))).all():
+        by_status[st] = n
+    by_source = dict.fromkeys(LEAD_SOURCES, 0)
+    for src, n in (await db.execute(select(base.c.source, func.count()).group_by(base.c.source))).all():
+        by_source[src] = n
+    total = sum(by_status.values())
+    start, end = _today_range()
+    new_today = await db.scalar(
+        select(func.count()).select_from(base).where(base.c.created_at >= start, base.c.created_at < end)
+    )
+    trials_today = await db.scalar(
+        select(func.count()).select_from(base)
+        .where(base.c.status == "trial", base.c.trial_at >= start, base.c.trial_at < end)
+    )
     return LeadStats(
         by_status=by_status,
-        by_source={s: sum(1 for x in leads if x.source == s) for s in LEAD_SOURCES},
-        conversion=round(by_status["won"] / len(leads) * 100) if leads else 0,
-        new_today=sum(1 for x in leads if _today(x.created_at)),
-        trials_today=sum(1 for x in leads if x.status == "trial" and _today(x.trial_at)),
+        by_source=by_source,
+        conversion=round(by_status["won"] / total * 100) if total else 0,
+        new_today=new_today or 0,
+        trials_today=trials_today or 0,
     )
 
 
@@ -78,9 +122,12 @@ async def create(db: AsyncSession, me: User, data: LeadCreateIn) -> Lead:
     ensure_access(me)
     if me.role == "super_admin" or me.branch_id is None:
         raise ApiError(403, "FORBIDDEN", "Лида добавляет филиал")
-    for x in await visible(db, me):
-        if last9(x.phone) == last9(data.phone) and x.status != "lost":
-            raise ApiError(409, "CONFLICT", "Лид с этим телефоном уже есть")
+    digits = func.right(func.regexp_replace(Lead.phone, r"\D", "", "g"), 9)
+    twin = await db.scalar(
+        _scope(select(Lead.id), me).where(digits == last9(data.phone), Lead.status != "lost").limit(1)
+    )
+    if twin is not None:
+        raise ApiError(409, "CONFLICT", "Лид с этим телефоном уже есть")
     sales = "sales" in me.all_roles
     lead = Lead(
         branch_id=me.branch_id, name=data.name.strip(), phone=data.phone.strip(), source=data.source,

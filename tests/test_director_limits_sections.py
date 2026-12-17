@@ -96,3 +96,11 @@ async def test_student_phone_change_must_be_unique(client):
     # свой же номер в другом виде — можно
     res = await client.patch(f"{D}/{mine.id}", json={"phone": "+992 930 000 001"}, headers=hd)
     assert res.status_code == 200, res.text
+
+
+async def test_director_without_branch_sees_nothing(client):
+    """Директор без филиала (ошибка настройки) не видит курсы всех филиалов."""
+    await make_user("director@donish.tj", "director")
+    hd = bearer((await login(client, "director")).json()["data"]["accessToken"])
+    assert (await client.get("/api/v1/director/tracks", headers=hd)).status_code == 403
+    assert (await client.get("/api/v1/partner-review", headers=hd)).status_code == 403

@@ -92,3 +92,14 @@ async def test_offline_partner_checked_by_branch_director(client):
     assert res.json()["data"]["status"] == "published", res.text
     notes = (await client.get("/api/v1/notifications", headers=hp)).json()["data"]
     assert notes[0]["title"] == "Принято: UI/UX в Figma"
+
+
+async def test_edit_while_pending_returns_to_draft(client):
+    """Партнёр поменял курс, пока он на проверке, — курс снимается с проверки."""
+    hs, hd, hp, cid, _ = await setup(client)
+    lesson = await add_lesson(client, hp, cid)
+    await client.post(f"{P}/courses/{cid}/submit", headers=hp)
+    await client.put(f"{P}/lessons/{lesson['id']}", json={**lesson, "theoryContent": "## Реклама"}, headers=hp)
+    assert (await client.get(f"{P}/courses", headers=hp)).json()["data"][0]["status"] == "draft"
+    assert (await client.get(R, headers=hs)).json()["data"] == []
+    assert (await client.post(f"{R}/courses/{cid}/approve", headers=hs)).status_code == 409

@@ -5,7 +5,7 @@ import uuid
 from fastapi import APIRouter, Query, status
 
 from app.core.deps import DB, CurrentUser
-from app.core.responses import Envelope, ok
+from app.core.responses import PageMeta, Envelope, ok
 from app.modules.leads import service as s
 from app.modules.leads.schemas import LeadCreateIn, LeadNoteIn, LeadOut, LeadStats, LeadUpdateIn
 
@@ -21,16 +21,14 @@ async def stats(user: CurrentUser, db: DB):
 async def leads(
     user: CurrentUser,
     db: DB,
-    status: str | None = Query(None, pattern="^(all|new|contacted|trial|won|lost)$"),
+    status: str | None = Query(None, pattern="^(all|active|new|contacted|trial|won|lost)$"),
     search: str | None = Query(None, max_length=100),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(s.PAGE_SIZE, ge=1, le=100, alias="pageSize"),
 ):
-    rows = await s.visible(db, user)
-    if status and status != "all":
-        rows = [x for x in rows if x.status == status]
-    if search:
-        q = search.strip().lower()
-        rows = [x for x in rows if q in f"{x.name} {x.phone} {x.course}".lower()]
-    return ok([await s.lead_out(db, x) for x in rows])
+    """Лиды по страницам (по 50): фильтр и поиск делает база."""
+    rows, total = await s.page(db, user, status, search, page, page_size)
+    return ok([await s.lead_out(db, x) for x in rows], PageMeta(page=page, page_size=page_size, total=total))
 
 
 @router.post("", response_model=Envelope[LeadOut], status_code=status.HTTP_201_CREATED)
