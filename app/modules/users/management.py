@@ -21,6 +21,7 @@ from app.modules.audit import service as audit
 from app.modules.auth import sessions
 from app.modules.auth.keys import user_login_key
 from app.modules.groups import service as groups
+from app.modules.notifications.service import link_for, notify
 from app.modules.users import repository as users_repo
 from app.modules.users.models import ROLES, User, UserRole
 from app.modules.users.schemas import AccessIn, PersonUpdateIn, UserCreateIn, UserListItem, to_list_item
@@ -273,3 +274,29 @@ async def unlock_login(db: AsyncSession, actor: User, user: User) -> None:
         branch=user.branch, entity_id=user.id,
     )
     await db.commit()
+
+
+# ---------- Доступ ментора к созданию уроков ----------
+async def set_lesson_access(db: AsyncSession, director: User, user: User, enabled: bool) -> User:
+    """Директор даёт или забирает у ментора своего филиала право добавлять модули и уроки."""
+    if "mentor" not in user.all_roles:
+        message = "Доступ к созданию уроков даётся только ментору"
+        raise ApiError(422, "VALIDATION_ERROR", message, {"enabled": message})
+    if bool(user.can_create_lessons) == enabled:
+        return user
+    user.can_create_lessons = enabled
+    what = "дал" if enabled else "забрал"
+    audit.record(
+        db, director, "Update", "User", f"Директор {what} доступ к созданию уроков: {user.name}",
+        branch=user.branch, entity_id=user.id,
+    )
+    notify(
+        db, user.id,
+        "Вам дали доступ к созданию уроков" if enabled else "Доступ к созданию уроков закрыт",
+        "Теперь вы можете добавлять модули и уроки в курс своей группы. Новое уходит на проверку директору."
+        if enabled else "Добавлять модули и уроки больше нельзя. Править существующие уроки можно.",
+        kind="info", link=link_for("mentor", "groups"),
+    )
+    await db.commit()
+    await db.refresh(user)
+    return user

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import or_, select
 
 from app.core.deps import DB, require_role
-from app.core.responses import Envelope, ok
+from app.core.responses import CamelModel, Envelope, ok
 from app.modules.groups import service as groups
 from app.modules.groups.models import Group
 from app.modules.users import management as m
@@ -78,6 +78,19 @@ async def director_access(user_id: uuid.UUID, data: AccessIn, director: Director
     m.director_can_manage(user)
     user = await m.set_access(db, director, user, data, allowed=set(m.DIRECTOR_ASSIGNABLE))
     return ok(to_list_item(user))
+
+
+class LessonAccessIn(CamelModel):
+    enabled: bool
+
+
+@director_router.patch("/{user_id}/lesson-access", response_model=Envelope[UserListItem])
+async def director_lesson_access(user_id: uuid.UUID, data: LessonAccessIn, director: Director, db: DB):
+    """Ментор своего филиала может / не может добавлять модули и уроки."""
+    user = await m.get_for_director(db, director, user_id)
+    m.director_can_manage(user)
+    user = await m.set_lesson_access(db, director, user, data.enabled)
+    return ok((await m.with_login_locks([user]))[0])
 
 
 @director_router.patch("/{user_id}/block", response_model=Envelope[UserListItem])

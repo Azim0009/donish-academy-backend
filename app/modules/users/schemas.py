@@ -37,6 +37,8 @@ class UserOut(CamelModel):
     denied_sections: list[str]
     # функции филиала; None — всё включено (пустой список значил бы «всё выключено»)
     branch_features: list[str] | None = None
+    # ментор: может добавлять модули и уроки (доступ даёт директор)
+    can_create_lessons: bool = False
 
 
 def to_user_out(user: User) -> UserOut:
@@ -57,6 +59,7 @@ def to_user_out(user: User) -> UserOut:
         roles=user.all_roles,
         denied_sections=user.denied_sections or [],
         branch_features=user.branch.features if user.branch else None,
+        can_create_lessons=bool(user.can_create_lessons),
     )
 
 
@@ -105,6 +108,7 @@ class UserListItem(CamelModel):
     roles: list[str]
     denied_sections: list[str]
     # вход временно заблокирован после неверных паролей (до этого времени); None — блока нет
+    can_create_lessons: bool = False
     login_locked_until: datetime | None = None
 
 
@@ -128,6 +132,7 @@ def to_list_item(user: User) -> UserListItem:
         is_blocked=user.is_blocked,
         roles=user.all_roles,
         denied_sections=user.denied_sections or [],
+        can_create_lessons=bool(user.can_create_lessons),
     )
 
 

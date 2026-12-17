@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, IdMixin, TimestampMixin
@@ -57,6 +57,8 @@ class User(IdMixin, TimestampMixin, Base):
     language: Mapped[str] = mapped_column(String(2), default="ru")
     theme: Mapped[str] = mapped_column(String(5), default="light")
     xp: Mapped[int] = mapped_column(Integer, default=0)
+    # ментор может добавлять модули и уроки в курс своей группы (доступ даёт директор)
+    can_create_lessons: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # выключенные разделы, например ["director.statistics"]
     denied_sections: Mapped[list[str]] = mapped_column(JSON, default=list)
 

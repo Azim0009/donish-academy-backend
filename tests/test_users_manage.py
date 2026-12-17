@@ -188,3 +188,35 @@ async def test_director_cannot_open_superadmin_users(client):
     h = await director_headers(client, branch)
     res = await client.get(S, headers=h)
     assert res.status_code == 403
+
+
+async def test_director_gives_mentor_lesson_access(client):
+    """Директор включает/выключает ментору доступ к созданию уроков; ментор видит это в /users/me."""
+    branch = await make_branch()
+    h = await director_headers(client, branch)
+    mentor = await make_user("mentor@donish.tj", "mentor", branch=branch)
+    hm = bearer((await login(client, "mentor")).json()["data"]["accessToken"])
+    assert (await client.get("/api/v1/users/me", headers=hm)).json()["data"]["canCreateLessons"] is False
+
+    res = await client.patch(f"{D}/{mentor.id}/lesson-access", json={"enabled": True}, headers=h)
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["canCreateLessons"] is True
+    assert (await client.get("/api/v1/users/me", headers=hm)).json()["data"]["canCreateLessons"] is True
+    # ментор получил уведомление
+    notes = (await client.get("/api/v1/notifications", headers=hm)).json()["data"]
+    assert notes[0]["title"] == "Вам дали доступ к созданию уроков"
+
+    res = await client.patch(f"{D}/{mentor.id}/lesson-access", json={"enabled": False}, headers=h)
+    assert res.json()["data"]["canCreateLessons"] is False
+
+
+async def test_lesson_access_only_mentor_of_own_branch(client):
+    branch, other = await make_branch(), await make_branch("Худжанд")
+    h = await director_headers(client, branch)
+    accountant = await make_user("acc@donish.tj", "accountant", branch=branch)
+    stranger = await make_user("mentor2@donish.tj", "mentor", branch=other)
+
+    res = await client.patch(f"{D}/{accountant.id}/lesson-access", json={"enabled": True}, headers=h)
+    assert res.status_code == 422
+    res = await client.patch(f"{D}/{stranger.id}/lesson-access", json={"enabled": True}, headers=h)
+    assert res.status_code == 403
