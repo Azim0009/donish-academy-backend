@@ -34,23 +34,51 @@ def last9(phone: str) -> str:
 
 
 # ---------- Партнёр ----------
+async def partners_out(db: AsyncSession, partners: list[Partner]) -> list[PartnerOut]:
+    """Список партнёров. Данные берём сразу по всем: 4 запроса на весь список, а не 4 на каждого партнёра."""
+    if not partners:
+        return []
+    ids = [p.id for p in partners]
+    users = {
+        u.id: u
+        for u in (await db.execute(select(User).where(User.id.in_([p.user_id for p in partners])))).scalars()
+    }
+    branch_ids = {u.branch_id for u in users.values() if u.branch_id}
+    branches = (
+        {b.id: b for b in (await db.execute(select(Branch).where(Branch.id.in_(branch_ids)))).scalars()}
+        if branch_ids else {}
+    )
+    courses_by: dict[uuid.UUID, list[PartnerCourse]] = {}
+    for c in (await db.execute(select(PartnerCourse).where(PartnerCourse.partner_id.in_(ids)))).scalars():
+        courses_by.setdefault(c.partner_id, []).append(c)
+    enrolled_by: dict[uuid.UUID, list[PartnerStudent]] = {}
+    enrolled_rows = await db.execute(
+        select(PartnerStudent).where(PartnerStudent.partner_id.in_(ids), PartnerStudent.status == "enrolled")
+    )
+    for st in enrolled_rows.scalars():
+        enrolled_by.setdefault(st.partner_id, []).append(st)
+
+    out = []
+    for p in partners:
+        user = users[p.user_id]
+        branch = branches.get(user.branch_id) if user.branch_id else None
+        courses = courses_by.get(p.id, [])
+        enrolled = enrolled_by.get(p.id, [])
+        price = {c.id: c.price_monthly for c in courses}
+        out.append(PartnerOut(
+            mode="offline" if branch else "online", branch_id=branch.id if branch else None,
+            branch_name=branch.name if branch else None,
+            id=p.id, user_id=p.user_id, name=user.name, phone=user.phone or "", email=user.email or "",
+            code=p.code, specialty=p.specialty, bio=p.bio, share_percent=p.share_percent, is_active=p.is_active,
+            created_at=p.created_at, courses_count=len(courses), students_count=len(enrolled), clicks=p.clicks,
+            # доход партнёра в месяц: ученики × цена курса × доля
+            monthly_income=round(sum(price.get(x.course_id, 0) for x in enrolled) * p.share_percent / 100),
+        ))
+    return out
+
+
 async def partner_out(db: AsyncSession, p: Partner) -> PartnerOut:
-    user = await db.get(User, p.user_id)
-    courses = list((await db.execute(select(PartnerCourse).where(PartnerCourse.partner_id == p.id))).scalars())
-    enrolled = list(
-        (await db.execute(select(PartnerStudent).where(PartnerStudent.partner_id == p.id, PartnerStudent.status == "enrolled"))).scalars()
-    )
-    price = {c.id: c.price_monthly for c in courses}
-    branch = await db.get(Branch, user.branch_id) if user.branch_id else None
-    return PartnerOut(
-        mode="offline" if branch else "online", branch_id=branch.id if branch else None,
-        branch_name=branch.name if branch else None,
-        id=p.id, user_id=p.user_id, name=user.name, phone=user.phone or "", email=user.email or "",
-        code=p.code, specialty=p.specialty, bio=p.bio, share_percent=p.share_percent, is_active=p.is_active,
-        created_at=p.created_at, courses_count=len(courses), students_count=len(enrolled), clicks=p.clicks,
-        # доход партнёра в месяц: ученики × цена курса × доля
-        monthly_income=round(sum(price.get(s.course_id, 0) for s in enrolled) * p.share_percent / 100),
-    )
+    return (await partners_out(db, [p]))[0]
 
 
 async def me(db: AsyncSession, user: User) -> Partner:
@@ -127,17 +155,38 @@ async def patch_partner(
 
 
 # ---------- Курсы ----------
-async def course_out(db: AsyncSession, c: PartnerCourse) -> CourseOut:
-    students = await db.scalar(
-        select(func.count()).select_from(PartnerStudent)
-        .where(PartnerStudent.course_id == c.id, PartnerStudent.status == "enrolled")
+async def student_counts(db: AsyncSession, course_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """Сколько учеников учится на каждом курсе — одним запросом на весь список."""
+    if not course_ids:
+        return {}
+    rows = await db.execute(
+        select(PartnerStudent.course_id, func.count()).where(
+            PartnerStudent.course_id.in_(course_ids), PartnerStudent.status == "enrolled"
+        ).group_by(PartnerStudent.course_id)
     )
+    return {course_id: n for course_id, n in rows.all()}
+
+
+async def course_out(db: AsyncSession, c: PartnerCourse, counts: dict[uuid.UUID, int] | None = None) -> CourseOut:
+    # counts — уже посчитанные ученики для списка курсов; для одного курса считаем сами
+    if counts is not None:
+        students = counts.get(c.id, 0)
+    else:
+        students = await db.scalar(
+            select(func.count()).select_from(PartnerStudent)
+            .where(PartnerStudent.course_id == c.id, PartnerStudent.status == "enrolled")
+        )
     return CourseOut(
         id=c.id, partner_id=c.partner_id, title=c.title, description=c.description, level=c.level,
         format=c.format, price_monthly=c.price_monthly, duration_months=c.duration_months,
         lessons_count=c.lessons_count, status=c.status, review_comment=c.review_comment or "",
         students_count=students, created_at=c.created_at,
     )
+
+
+async def courses_out(db: AsyncSession, cs: list[PartnerCourse]) -> list[CourseOut]:
+    counts = await student_counts(db, [c.id for c in cs])
+    return [await course_out(db, c, counts) for c in cs]
 
 
 async def my_course(db: AsyncSession, p: Partner, course_id: uuid.UUID) -> PartnerCourse:
@@ -255,21 +304,27 @@ async def review_scope(db: AsyncSession, reviewer: User, c: PartnerCourse) -> Pa
     return p
 
 
-async def review_out(db: AsyncSession, c: PartnerCourse, p: Partner) -> "ReviewCourseOut":
-    user = await db.get(User, p.user_id)
-    return ReviewCourseOut(course=await course_out(db, c), partner_name=user.name, modules=await modules(db, c.id))
+async def review_out(
+    db: AsyncSession, c: PartnerCourse, p: Partner,
+    counts: dict[uuid.UUID, int] | None = None, name: str | None = None,
+) -> "ReviewCourseOut":
+    if name is None:
+        name = (await db.get(User, p.user_id)).name
+    return ReviewCourseOut(course=await course_out(db, c, counts), partner_name=name, modules=await modules(db, c.id))
 
 
 async def review_queue(db: AsyncSession, reviewer: User) -> list["ReviewCourseOut"]:
     q = (
-        select(PartnerCourse, Partner)
+        select(PartnerCourse, Partner, User.name)
         .join(Partner, Partner.id == PartnerCourse.partner_id)
         .join(User, User.id == Partner.user_id)
         .where(PartnerCourse.status == "pending")
         .order_by(PartnerCourse.updated_at)
     )
     q = q.where(User.branch_id.is_(None)) if is_super(reviewer) else q.where(User.branch_id == reviewer.branch_id)
-    return [await review_out(db, c, p) for c, p in (await db.execute(q)).all()]
+    rows = (await db.execute(q)).all()
+    counts = await student_counts(db, [c.id for c, _, _ in rows])
+    return [await review_out(db, c, p, counts, name) for c, p, name in rows]
 
 
 async def review_course(db: AsyncSession, reviewer: User, course_id: uuid.UUID) -> tuple[PartnerCourse, Partner]:
@@ -317,12 +372,19 @@ def summary(lesson: PartnerLesson) -> LessonSummary:
 
 async def modules(db: AsyncSession, course_id: uuid.UUID) -> list[PModuleOut]:
     mods = list((await db.execute(select(PartnerModule).where(PartnerModule.course_id == course_id).order_by(PartnerModule.position))).scalars())
-    out = []
-    for m in mods:
-        lessons = (await db.execute(select(PartnerLesson).where(PartnerLesson.module_id == m.id).order_by(PartnerLesson.position))).scalars()
-        out.append(PModuleOut(id=m.id, course_id=m.course_id, title=m.title, description=m.description,
-                              order=m.position, lessons=[summary(x) for x in lessons]))
-    return out
+    # уроки всех модулей — одним запросом (а не по запросу на каждый модуль)
+    lessons_by: dict[uuid.UUID, list[PartnerLesson]] = {}
+    if mods:
+        rows = await db.execute(
+            select(PartnerLesson).where(PartnerLesson.module_id.in_([m.id for m in mods])).order_by(PartnerLesson.position)
+        )
+        for x in rows.scalars():
+            lessons_by.setdefault(x.module_id, []).append(x)
+    return [
+        PModuleOut(id=m.id, course_id=m.course_id, title=m.title, description=m.description,
+                   order=m.position, lessons=[summary(x) for x in lessons_by.get(m.id, [])])
+        for m in mods
+    ]
 
 
 async def sync_lessons_count(db: AsyncSession, course_id: uuid.UUID) -> None:

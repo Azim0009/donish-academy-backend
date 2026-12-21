@@ -68,7 +68,7 @@ async def dashboard(me: PartnerUser, db: DB):
 @partner_router.get("/courses", response_model=Envelope[list[CourseOut]])
 async def courses(me: PartnerUser, db: DB):
     p = await s.me(db, me)
-    return ok([await s.course_out(db, c) for c in await s.courses(db, p)])
+    return ok(await s.courses_out(db, await s.courses(db, p)))
 
 
 @partner_router.post("/courses", response_model=Envelope[CourseOut], status_code=status.HTTP_201_CREATED)
@@ -167,7 +167,7 @@ async def student_status(student_id: uuid.UUID, data: StudentStatusIn, me: Partn
 @super_router.get("", response_model=Envelope[list[PartnerOut]])
 async def partners(_: SuperAdmin, db: DB):
     rows = (await db.execute(select(Partner).order_by(Partner.created_at))).scalars()
-    return ok([await s.partner_out(db, p) for p in rows])
+    return ok(await s.partners_out(db, list(rows)))
 
 
 @super_router.post("", response_model=Envelope[PartnerOut], status_code=status.HTTP_201_CREATED)
