@@ -71,7 +71,17 @@ async def lifespan(_: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title=settings.app_name, version="0.9.1", lifespan=lifespan)
+# страницы /docs, /redoc и файл /openapi.json — только для разработки и тестов:
+# на сервере они показали бы посторонним список всех эндпоинтов
+docs_on = settings.app_env in ("dev", "test")
+app = FastAPI(
+    title=settings.app_name,
+    version="0.9.1",
+    lifespan=lifespan,
+    docs_url="/docs" if docs_on else None,
+    redoc_url="/redoc" if docs_on else None,
+    openapi_url="/openapi.json" if docs_on else None,
+)
 
 # CORS: фронтенд с этих адресов может обращаться к API (с cookie)
 app.add_middleware(
