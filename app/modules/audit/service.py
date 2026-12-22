@@ -9,6 +9,7 @@ import uuid
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.search import like_pattern
 from app.core.request_context import client_ip
 from app.modules.audit.models import AuditLog
 from app.modules.branches.models import Branch
@@ -58,7 +59,7 @@ async def list_logs(
     if branch_id:
         query = query.where(AuditLog.branch_id == branch_id)
     if search:
-        like = f"%{search.strip()}%"
+        like = like_pattern(search)
         query = query.where(
             or_(AuditLog.description.ilike(like), AuditLog.actor_name.ilike(like))
         )

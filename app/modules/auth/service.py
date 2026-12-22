@@ -32,6 +32,11 @@ def _bad_login() -> ApiError:
     return ApiError(401, "UNAUTHORIZED", "Неверный логин или пароль")
 
 
+def _mask(key: str) -> str:
+    """Для лога: телефон ученика скрываем (видны 3 последние цифры), логин сотрудника — как есть."""
+    return "***" + key[-3:] if is_phone_key(key) else key
+
+
 def _wait_text(seconds: int) -> str:
     if seconds >= 3600:
         hours = -(-seconds // 3600)
@@ -66,8 +71,10 @@ async def login(db: AsyncSession, data: LoginIn) -> tuple[User, str, str]:
     ip = client_ip.get()
     left = await sessions.lock_seconds(key)
     if left:
+        log.warning("Вход: попытка при блокировке (логин=%s, ip=%s)", _mask(key), ip)
         raise _locked(left)
     if await sessions.ip_blocked(ip):
+        log.warning("Вход: ip %s заблокирован по числу неверных попыток", ip)
         raise ApiError(
             429, "TOO_MANY_REQUESTS",
             f"Слишком много неверных попыток с этого устройства. Попробуйте через {settings.login_ip_window_minutes} минут",
@@ -75,10 +82,13 @@ async def login(db: AsyncSession, data: LoginIn) -> tuple[User, str, str]:
     user = await find_user_by_login(db, key)
     if user is None or not verify_password(data.password, user.password_hash):
         locked = await sessions.register_fail(key, ip)
+        log.warning("Вход: неверный логин или пароль (логин=%s, ip=%s)", _mask(key), ip)
         if locked:
+            log.warning("Вход: логин %s заблокирован на %s сек", _mask(key), locked)
             raise _locked(locked)
         raise _bad_login()
     if user.is_blocked:
+        log.warning("Вход: заблокированный аккаунт (логин=%s, ip=%s)", _mask(key), ip)
         raise ApiError(403, "ACCOUNT_BLOCKED", "Аккаунт заблокирован. Обратитесь к администратору")
     await sessions.clear_fails(key)
     # «был в сети» — для списков сотрудников

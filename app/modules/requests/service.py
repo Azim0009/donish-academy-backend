@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.search import like_pattern
 from app.core.responses import ApiError
 from app.modules.audit import service as audit
 from app.modules.groups.models import Group
@@ -69,7 +70,7 @@ async def list_requests(db: AsyncSession, status: str | None, search: str | None
     if status and status != "all":
         query = query.where(CrossRequest.status == status)
     if search:
-        like = f"%{search.strip()}%"
+        like = like_pattern(search)
         query = query.where(
             or_(
                 CrossRequest.subject.ilike(like),

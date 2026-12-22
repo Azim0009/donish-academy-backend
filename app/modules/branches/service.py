@@ -5,6 +5,7 @@ import uuid
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.search import like_pattern
 from app.modules.analytics import service as analytics
 from app.modules.contracts import service as contracts
 from app.modules.groups.models import Group
@@ -106,7 +107,7 @@ async def list_branches(db: AsyncSession, search: str | None, status: str | None
     if status and status != "all":
         query = query.where(Branch.status == status)
     if search:
-        like = f"%{search.strip()}%"
+        like = like_pattern(search)
         # ищем и по имени директора, как в моках
         director = select(User.branch_id).where(User.role == "director", User.name.ilike(like))
         query = query.where(or_(Branch.name.ilike(like), Branch.id.in_(director)))
@@ -262,7 +263,7 @@ async def assign_director(
 async def list_directors(db: AsyncSession, search: str | None) -> list[User]:
     query = select(User).where(User.role == "director").order_by(User.created_at)
     if search:
-        like = f"%{search.strip()}%"
+        like = like_pattern(search)
         branch_names = select(Branch.id).where(Branch.name.ilike(like))
         query = query.where(
             or_(User.name.ilike(like), User.email.ilike(like), User.branch_id.in_(branch_names))

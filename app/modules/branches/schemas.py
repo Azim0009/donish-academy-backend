@@ -6,6 +6,7 @@ from datetime import datetime
 from pydantic import EmailStr, Field, field_validator
 
 from app.core.responses import CamelModel
+from app.core.storage import IMAGE_FIELD_MAX
 from app.modules.audit.schemas import AuditLogOut
 from app.modules.users.schemas import (
     UserListItem,
@@ -28,7 +29,7 @@ class BranchIn(CamelModel):
     time_zone: str = Field("Asia/Dushanbe", max_length=40)
     description: str = Field("", max_length=500)
     # data URL новой картинки, или ссылка на старую, или null
-    photo_url: str | None = None
+    photo_url: str | None = Field(None, max_length=IMAGE_FIELD_MAX)
     features: list[str] | None = None
     # точка на карте; оба поля вместе или ни одного
     latitude: float | None = Field(None, ge=-90, le=90)
@@ -82,8 +83,8 @@ class DirectorIn(CamelModel):
     phone: str = Field(min_length=9, max_length=20)
     phone2: str | None = None
     # фото паспорта — data URL картинки (до 5 МБ)
-    passport_front: str
-    passport_back: str
+    passport_front: str = Field(max_length=IMAGE_FIELD_MAX)
+    passport_back: str = Field(max_length=IMAGE_FIELD_MAX)
     login: str
     password: str
     roles: list[str] = []

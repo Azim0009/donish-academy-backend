@@ -23,6 +23,9 @@ from app.core.responses import ApiError
 IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 PUBLIC_URL = "/api/v1/files"
 
+# картинка 5 МБ в base64 — около 7 000 000 символов (+ начало «data:image/...»)
+IMAGE_FIELD_MAX = 7_200_000
+
 DATA_URL_RE = re.compile(r"^data:([\w/+.-]+);base64,(.+)$", re.DOTALL)
 
 

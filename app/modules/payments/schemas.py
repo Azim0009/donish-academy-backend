@@ -7,6 +7,7 @@ from datetime import datetime
 from pydantic import Field, field_validator
 
 from app.core.responses import CamelModel
+from app.core.storage import IMAGE_FIELD_MAX
 from app.modules.users.schemas import UserListItem, check_no_html, check_password_rules, check_phone
 
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -25,7 +26,7 @@ class PaymentIn(CamelModel):
     method: str = Field(pattern="^(cash|card|transfer)$")
     note: str = Field("", max_length=300)
     # фото чека перевода / терминала: data URL картинки
-    check_photo: str | None = None
+    check_photo: str | None = Field(None, max_length=IMAGE_FIELD_MAX)
 
     month_ok = field_validator("month")(check_month)
     no_html = field_validator("note")(check_no_html)

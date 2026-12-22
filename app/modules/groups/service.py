@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.search import like_pattern
 from app.core.deps import ensure_branch
 from app.core.responses import ApiError
 from app.modules.audit import service as audit
@@ -186,7 +187,7 @@ async def member_rows(db: AsyncSession, group: Group) -> list[GroupMember]:
 async def list_branch_groups(db: AsyncSession, branch_id: uuid.UUID, search: str | None) -> list[Group]:
     query = select(Group).where(Group.branch_id == branch_id).order_by(Group.name)
     if search:
-        like = f"%{search.strip()}%"
+        like = like_pattern(search)
         mentors = select(User.id).where(User.name.ilike(like))
         query = query.where(or_(Group.name.ilike(like), Group.mentor_id.in_(mentors)))
     return list((await db.execute(query)).scalars())

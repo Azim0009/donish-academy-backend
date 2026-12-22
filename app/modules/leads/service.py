@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.search import like_pattern
 from app.core.responses import ApiError
 from app.modules.branches.models import Branch
 from app.modules.leads.models import LEAD_SOURCES, LEAD_STATUSES, STATUS_RU, Lead, LeadNote
@@ -70,7 +71,7 @@ def _filtered(me: User, status: str | None, search: str | None):
     elif status and status != "all":
         query = query.where(Lead.status == status)
     if search and search.strip():
-        q = f"%{search.strip()}%"
+        q = like_pattern(search)
         query = query.where(or_(Lead.name.ilike(q), Lead.phone.ilike(q), Lead.course.ilike(q)))
     return query
 

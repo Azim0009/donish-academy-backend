@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.search import like_pattern
 from app.core.responses import ApiError
 from app.modules.assessment import scoring
 from app.modules.assessment.models import SCORE_FIELDS, ExtraExam, Submission, WeekScore
@@ -100,7 +101,7 @@ async def mentor_submissions(
     if status and status != "all":
         query = query.where(Submission.status == status)
     if search:
-        like = f"%{search.strip()}%"
+        like = like_pattern(search)
         query = (
             query.join(User, User.id == Submission.user_id)
             .join(Lesson, Lesson.id == Submission.lesson_id)

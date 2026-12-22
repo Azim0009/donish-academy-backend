@@ -7,6 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.request_context import client_ip
 from app.core.responses import ApiError
 
 log = logging.getLogger("app")
@@ -39,9 +40,16 @@ def _field_name(loc: tuple) -> str:
     return ".".join(parts) or "request"
 
 
+def _log_forbidden(request: Request, status: int, code: str) -> None:
+    """403 — след возможной попытки залезть не туда. Пишем метод, адрес (без ?query) и IP."""
+    if status == 403:
+        log.warning("403 %s %s: %s (ip=%s)", request.method, request.url.path, code, client_ip.get())
+
+
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
-    async def api_error(_: Request, exc: ApiError) -> JSONResponse:
+    async def api_error(request: Request, exc: ApiError) -> JSONResponse:
+        _log_forbidden(request, exc.status, exc.code)
         return error_response(exc.status, exc.code, exc.message, exc.fields)
 
     @app.exception_handler(RequestValidationError)
@@ -54,8 +62,9 @@ def register_error_handlers(app: FastAPI) -> None:
         return error_response(422, "VALIDATION_ERROR", "Проверьте поля формы", fields)
 
     @app.exception_handler(StarletteHTTPException)
-    async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+    async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         code = STATUS_CODES.get(exc.status_code, "ERROR")
+        _log_forbidden(request, exc.status_code, code)
         message = exc.detail if isinstance(exc.detail, str) else code
         return error_response(exc.status_code, code, message)
 

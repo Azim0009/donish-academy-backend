@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.search import like_pattern
 from app.core.config import settings
 from app.core.deps import ensure_branch
 from app.core.responses import ApiError
@@ -51,7 +52,7 @@ def forbidden(message: str = "Нет прав") -> ApiError:
 def _search(query, search: str | None):
     if not search:
         return query
-    like = f"%{search.strip()}%"
+    like = like_pattern(search)
     return query.where(
         or_(User.name.ilike(like), User.email.ilike(like), User.phone.ilike(like))
     )
