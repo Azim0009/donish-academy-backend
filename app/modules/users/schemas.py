@@ -11,9 +11,11 @@ from app.modules.users.models import User
 
 
 def check_password_rules(value: str) -> str:
-    """Пароль: минимум 8 символов и минимум одна цифра (ТЗ, как в schemas.ts фронтенда)."""
+    """Пароль: минимум 8 символов, одна цифра, не длиннее 72 байт (предел bcrypt)."""
     if len(value) < 8:
         raise ValueError("Минимум 8 символов")
+    if len(value.encode()) > 72:
+        raise ValueError("Слишком длинный пароль (не больше 72 байт, это около 36 русских букв)")
     if not re.search(r"\d", value):
         raise ValueError("Нужна хотя бы одна цифра")
     return value
